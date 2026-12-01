@@ -660,6 +660,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const DIA_MS = 24 * 60 * 60 * 1000;
 
     function clienteDisponivelParaResgate(cliente, agora = Date.now()) {
+        if (cliente.status === 'fechado') return false;
         const cadastro = converterDataParaDate(cliente.dataCadastro);
         const jaResgatado = cliente.status === 'lista-fria' && Boolean(cliente.dataUltimoResgate);
         return cadastro !== null && agora - cadastro.getTime() > 5 * DIA_MS && !jaResgatado;
