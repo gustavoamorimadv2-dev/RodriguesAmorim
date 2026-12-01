@@ -657,14 +657,19 @@ document.addEventListener('DOMContentLoaded', () => {
         await fetchTodosClientes({ forcarServidor: true });
     };
 
-    // Função para calcular dias passados baseados puramente na data do banco/cache
+    const DIA_MS = 24 * 60 * 60 * 1000;
+
+    function clienteDisponivelParaResgate(cliente, agora = Date.now()) {
+        const cadastro = converterDataParaDate(cliente.dataCadastro);
+        const jaResgatado = cliente.status === 'lista-fria' && Boolean(cliente.dataUltimoResgate);
+        return cadastro !== null && agora - cadastro.getTime() > 5 * DIA_MS && !jaResgatado;
+    }
+
     function calcularDias(dataAlvo) {
         if (!dataAlvo) return 0;
         const data1 = converterDataParaDate(dataAlvo);
         if (!data1) return 0;
-        const data2 = new Date();
-        const diffTempo = Math.abs(data2 - data1);
-        return Math.floor(diffTempo / (1000 * 60 * 60 * 24));
+        return Math.max(0, Math.floor((Date.now() - data1.getTime()) / DIA_MS));
     }
 
     // Carrega todos os clientes priorizando o cache compartilhado.
@@ -750,10 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 const dadosAtuais = snap.data();
-                const diasDesdeCadastro = calcularDias(dadosAtuais.dataCadastro);
-                const aindaDisponivel = dadosAtuais.status === 'funil-geral' && diasDesdeCadastro > 5;
-
-                if (!aindaDisponivel) {
+                if (!clienteDisponivelParaResgate(dadosAtuais)) {
                     const erro = new Error('CARD_INDISPONIVEL');
                     erro.code = 'CARD_INDISPONIVEL';
                     erro.dadosAtuais = { id: snap.id, ...dadosAtuais };
@@ -829,27 +831,18 @@ document.addEventListener('DOMContentLoaded', () => {
         colOutros.innerHTML = '<h2>RESGATADOS <span style="font-size:11px; opacity:0.6;">Com outros</span></h2>';
 
         const q = searchInput.value.toLowerCase();
+        const agora = Date.now();
 
         todosClientes.forEach(cliente => {
             if (cliente.nome && !cliente.nome.toLowerCase().includes(q)) return;
 
-            // NOVA REGRA BLINDADA DE DISPONIBILIDADE
-            // 1. Apenas cards que O CRM marcou como 'funil-geral'
-            // 2. A data de cadastro tem que ter estourado os 5 dias de segurança
             const diasDesdeCadastro = calcularDias(cliente.dataCadastro);
-            const disponivel = (cliente.status === 'funil-geral') && (diasDesdeCadastro > 5);
+            const disponivel = clienteDisponivelParaResgate(cliente, agora);
 
             const diasUltimoResgate = calcularDias(cliente.dataUltimoResgate);
             const diasPassados = cliente.dataUltimoResgate ? diasUltimoResgate : diasDesdeCadastro;
             
             const ehMeu = cliente.userId === currentUser.uid;
-
-            // Se o card não for meu e não estiver disponível, é tratado como "Com Outro", 
-            // mas nós vamos garantir que o status dele na verdade esteja marcando que outro pegou ele.
-            // Para não sujar a tela com cards "dia-1" de terceiros que nem foram pro funil, filtramos:
-            if (!disponivel && !ehMeu && cliente.status !== 'lista-fria') {
-                return; // Esconde da tela cards ativos que estão no funil de outras pessoas.
-            }
 
             const card = document.createElement('div');
             
@@ -864,10 +857,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 card.addEventListener('dragend', () => {
                     card.classList.remove('dragging');
                 });
-            } else if (ehMeu && cliente.status === 'lista-fria' && cliente.responsavel === (currentUser.email || currentUser.displayName)) {
+            } else if (cliente.status === 'lista-fria' && cliente.dataUltimoResgate && ehMeu) {
                 // Apenas exibe meus resgates se eles foram recém resgatados (estão na minha lista-fria como meus)
                 card.className = 'card meus';
-            } else if (!disponivel && cliente.status === 'lista-fria' && cliente.responsavel) {
+            } else if (cliente.status === 'lista-fria' && cliente.dataUltimoResgate) {
                 // Os resgatados de outros
                 card.className = 'card outros';
             } else {
@@ -946,7 +939,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <img src="https://img.icons8.com/ios-filled/50/ffffff/dashboard.png"/>
         <span>CRM</span>
     </button>
-    <button onclick="window.location.href='funil_geral.html'">
+    <button onclick="window.location.href='funil-geral.html'">
         <img src="https://img.icons8.com/ios-filled/50/ffffff/filter.png"/>
         <span>Funil Geral</span>
     </button>
