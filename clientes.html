@@ -390,7 +390,15 @@ input[type="file"]::file-selector-button { background: rgba(255,255,255,0.1); co
                         <div><label for="dadosCliente_email">E-mail</label><input id="dadosCliente_email" name="email" type="email" /></div>
                         <div><label for="dadosCliente_numeros">Telefone(s)</label><input id="dadosCliente_numeros" name="numeros" type="text" /></div>
                         <div class="full-width"><label for="dadosCliente_processo">Processo(s)</label><input id="dadosCliente_processo" name="processo" type="text" /></div>
-                        <div class="full-width"><label for="dadosCliente_endereco">Endereço</label><input id="dadosCliente_endereco" name="endereco" type="text" /></div>
+                        <fieldset class="full-width" style="padding:14px;border:1px solid #aaa;border-radius:8px">
+<legend>Andamentos pelo WhatsApp</legend>
+<label><input style="width:auto" type="checkbox" id="raAtivo"> Enviar novas movimentações a este cliente</label>
+<p>Consulta diária às 9h de Brasília. A primeira consulta registra o andamento atual. Só as novidades geram mensagens.</p>
+<label for="raDestino">WhatsApp confirmado do cliente, com DDD</label>
+<input id="raDestino" type="tel" placeholder="(21) 99999-9999" autocomplete="off">
+<small>Confira o destinatário antes de salvar. Desmarque a opção para interromper os avisos.</small>
+</fieldset>
+<div class="full-width"><label for="dadosCliente_endereco">Endereço</label><input id="dadosCliente_endereco" name="endereco" type="text" /></div>
                         <div><label for="dadosCliente_cidade">Cidade</label><input id="dadosCliente_cidade" name="cidade" type="text" /></div>
                         <div><label for="dadosCliente_estado">Estado</label><input id="dadosCliente_estado" name="estado" type="text" /></div>
                         <div><label for="dadosCliente_cep">CEP</label><input id="dadosCliente_cep" name="cep" type="text" /></div>
@@ -1410,6 +1418,12 @@ window.editarDadosCliente = function() {
         dadosOriginaisEdicao[campo] = valor;
         document.getElementById(`dadosCliente_${campo}`).value = valor;
     }
+    const tel=String(clienteAtual.numeros||'').trim();
+    const ativo=document.getElementById('raAtivo'),dest=document.getElementById('raDestino');
+    ativo.checked=clienteAtual.andamentosWhatsAppAtivos===true;
+    dest.value=clienteAtual.whatsappConfirmado||(/^[+\d ().-]+$/.test(tel)&&[10,11,12,13].includes(tel.replace(/\D/g,'').length)?tel:'');
+    ativo.onchange=()=>{dest.disabled=!ativo.checked};
+    ativo.onchange();
     formEditarDadosCliente.hidden = false;
     document.getElementById('btnEditarDadosCliente').hidden = true;
     document.getElementById('dadosCliente_nome').focus();
@@ -1432,6 +1446,22 @@ formEditarDadosCliente.onsubmit = async function(event) {
     if (!String(document.getElementById('dadosCliente_nome').value).trim()) {
         showToast('Informe o nome do cliente.');
         return;
+    }
+    const ativo=document.getElementById('raAtivo').checked;
+    const raw=document.getElementById('raDestino').value.trim();
+    let numero=raw.replace(/\D/g,'');
+    if(numero.length===10||numero.length===11)numero='55'+numero;
+    const anterior=cliente.andamentosWhatsAppAtivos===true;
+    if(ativo&&(!anterior||numero!==String(cliente.whatsappConfirmado)||'numeros' in updates||'processo' in updates)){
+        if(!/^[+\d ().-]+$/.test(raw)||!/^55[1-9]\d{9,10}$/.test(numero)){showToast('Confira o WhatsApp com DDD.');return;}
+        const proc=document.getElementById('dadosCliente_processo').value||cliente.numeroProcesso||'';
+        if(!/(?:^|\D)(?:\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}|\d{20})(?!\d)/.test(proc)){showToast('Informe o número completo do processo.');return;}
+        if(!confirm('Enviar os resumos processuais de '+(updates.nome||cliente.nome)+' para +'+numero+'? Confira se o número pertence ao destinatário autorizado.'))return;
+        updates.andamentosWhatsAppAtivos=true;
+        updates.whatsappConfirmado=numero;
+    }else if(!ativo&&anterior){
+        updates.andamentosWhatsAppAtivos=false;
+        updates.whatsappConfirmado='';
     }
     if (!Object.keys(updates).length) {
         cancelarEdicaoDadosCliente();
