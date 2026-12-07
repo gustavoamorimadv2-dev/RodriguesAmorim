@@ -259,7 +259,8 @@ input[type="file"]::file-selector-button { background: rgba(255,255,255,0.1); co
 <div class="main">
     <header>
         <h1>Clientes</h1>
-        <div style="display: flex; gap: 15px; align-items: center;">
+        <div style="display: flex; gap: 15px; align-items: center; flex-wrap: wrap;">
+            <button class="btn primary" type="button" id="baixarCSV" disabled>Baixar CSV</button>
             <button class="btn ghost" type="button" onclick="location.href='cobranca.html'">Cobranças</button>
             <button class="btn ghost" id="connectWhatsApp" type="button">Conectar WhatsApp</button>
             <button class="btn ghost" onclick="forcarAtualizacao()" title="Sincronizar dados com o servidor" style="padding: 10px; font-size: 16px;">🔄</button>
@@ -1192,7 +1193,30 @@ async function carregarClientes(opcoes = {}) {
     }
 }
 
+let clientesCSV = [];
+const baixarCSV = document.getElementById('baixarCSV');
+baixarCSV.onclick = () => {
+    const campos = ['nome','cpf','numeros','email','endereco','cep','cidade','estado','processo','valor','status','dataFechamento','ultimoAndamentoTexto'];
+    const linhas = [['Nome','CPF/CNPJ','Telefones','E-mail','Endereço','CEP','Cidade','Estado','Processo','Valor','Status','Fechamento','Último andamento']];
+    function formato(v) {
+        if (Array.isArray(v)) return v.map(formato).join(' | ');
+        if (v?.toDate) return v.toDate().toLocaleDateString('pt-BR');
+        return typeof v === 'object' && v ? JSON.stringify(v) : String(v ?? '');
+    }
+    for (const c of clientesCSV) linhas.push(campos.map(k => formato(k==='processo' ? c.processo || c.processos || c.numeroProcesso : c[k])));
+    const celula = v => '"' + (/^\s*[=+@-]/.test(v) ? "'" : '') + v.replace(/"/g,'""') + '"';
+    const csv = linhas.map(l => l.map(celula).join(';')).join('\r\n');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+    link.download = 'clientes-rodrigues-amorim.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),60000);
+};
+
 function exibirClientes(lista) {
+    clientesCSV = lista;
+    baixarCSV.disabled = !lista.length;
+    baixarCSV.title = 'Exportar clientes da lista (' + lista.length + ')';
     atualizarResumoFinanceiro(lista);
     
     container.innerHTML = "";
