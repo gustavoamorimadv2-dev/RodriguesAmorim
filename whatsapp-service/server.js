@@ -67,6 +67,10 @@ app.post('/internal/billing',async(req,res)=>{
   const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
   if(!enabled || hour<9 || hour>=18) return res.json({skipped:true});
   if(session.state!=='connected' || !session.persisted) return res.status(503).json({error:'WhatsApp not ready'});
+  // n8n releases the daily run. Keep the original scheduler as a fallback after 09:15.
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  if(hour===9 && new Date().getUTCMinutes()<15 && !(await privateDb.doc('cobrancas_n8n/'+day).get()).exists)return res.json({skipped:true,waitingForN8n:true});
+  if(busy)return res.sendStatus(409);
   busy=true;
   try {
     let active=enabled;
