@@ -13,14 +13,23 @@ export function phoneNumber(value) {
   return /^55[1-9]\d\d{8,9}$/.test(number) ? number : null;
 }
 export function eligible(p, date) {
-  return p && p.id_parcela && p.status !== 'Pago' && p.vencimento === date;
+  return p && p.id_parcela && /^(pendente|em aberto|aberto|atrasado)$/i.test(String(p.status||'').trim()) && p.vencimento === date;
 }
 export function deliveryKey(clientId, p) {
   return createHash('sha256').update(JSON.stringify([clientId,p.id_parcela,p.vencimento])).digest('hex');
 }
-export function message(client, p) {
-  const date = p.vencimento.split('-').reverse().join('/');
-  return `Olá, ${client.nome || 'cliente'}! Aqui é do Rodrigues Amorim. Passando para lembrar que sua parcela ${p.parcela || ''}, no valor de R$ ${p.valor}, vence em ${date}, daqui a três dias. Se já efetuou o pagamento, por favor desconsidere e nos envie o comprovante. Estamos à disposição!`;
+export function message(client,p){
+ const raw=String(client.processo||client.numeroProcesso||'');
+ const ids=[...new Set((raw.match(/(?<!\d)(?:\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}|\d{20})(?!\d)/g)||[]).map(x=>x.replace(/\D/g,'')))];
+ if(ids.length!==1)return null;
+ const processo=ids[0].replace(/(\d{7})(\d{2})(\d{4})(\d)(\d{2})(\d{4})/,'$1-$2.$3.$4.$5.$6');
+ const rawValue=String(p.valor??'').replace(/^R\$\s*/,'').trim();
+ if(!/^(?:\d+([.,]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)$/.test(rawValue))return null;
+ const value=Number(rawValue.replace(/\.(?=\d{3}(?:[.,]|$))/g,'').replace(',','.'));
+ if(!Number.isFinite(value)||value<=0)return null;
+ const amount=value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+ const date=p.vencimento.split('-').reverse().join('/');
+ return `Olá, ${client.nome||'tudo bem'}! Aqui é da equipe Rodrigues & Amorim.\n\nA parcela de *${amount}* referente ao processo *${processo}*, com vencimento em *${date}*, consta em aberto no nosso sistema.\n\nSe já realizou o pagamento, por favor, envie o comprovante por aqui para conferirmos e atualizarmos seu cadastro. Caso ainda vá pagar, pedimos que nos encaminhe o comprovante assim que realizar o pagamento.\n\nAgradecemos e estamos à disposição!`;
 }
 export async function runBilling({db, logDb = db, session, now = new Date(), isEnabled = () => true}) {
   if (session.state !== 'connected' || !isEnabled()) return;
@@ -29,6 +38,7 @@ export async function runBilling({db, logDb = db, session, now = new Date(), isE
   for (const record of clients.docs) {
     for (const installment of (Array.isArray(record.data().honorarios) ? record.data().honorarios : [])) {
       if (!eligible(installment,date) || session.state !== 'connected' || !isEnabled()) continue;
+      if(!message(record.data(),installment)||!phoneNumber(record.data().numeros))continue;
       const ref = logDb.collection('whatsapp_envios').doc(deliveryKey(record.id,installment));
       // A durable claim prevents duplicate delivery after restarts or uncertain send results.
       const claimed = await logDb.runTransaction(async tx => {
@@ -50,8 +60,11 @@ export async function runBilling({db, logDb = db, session, now = new Date(), isE
         const latest = (await record.ref.get()).data();
         const current = latest?.honorarios?.find(p=>p.id_parcela===installment.id_parcela);
         if (!eligible(current,date) || session.state !== 'connected' || !isEnabled()) { await ref.update({status:'cancelled'}); continue; }
+        const text=message(latest,current);
+        if(!text||phoneNumber(latest.numeros)!==phone){await ref.update({status:'cancelled'});continue;}
+        await ref.update({message:text,amount:current.valor,engine:'crm_d3'});
         sending = true;
-        await session.client.sendMessage(number._serialized,message(latest,current));
+        await session.client.sendMessage(number._serialized,text);
         await ref.update({status:'sent',sentAt:new Date()});
       } catch {
         await ref.update({status:sending?'uncertain':'failed',updatedAt:new Date()});
