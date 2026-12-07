@@ -118,3 +118,41 @@ async function shutdown(){
 }
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 process.on('unhandledRejection',error=>{console.error('Unhandled service error:',error?.name || 'Error');void shutdown();});
+
+// Independent queue in the server-only database. Never retry an ambiguous send.
+let sendingUpdate=false;
+async function deliverUpdates(){
+ const ready=()=>leader&&!stopping&&lease.valid()&&session.state==='connected'&&session.persisted;
+ if(sendingUpdate||busy||!ready())return;
+ sendingUpdate=true;
+ try{
+  const batch=await privateDb.collection('ra_avisos').where('status','==','pendente').limit(10).get();
+  for(const row of batch.docs){
+   if(!ready()||busy)break;
+   const a=row.data();
+   const current=async()=>{
+    const c=(await db.collection('clientes').doc(a.clienteId).get()).data();
+    if(!c||c.andamentosWhatsAppAtivos!==true||String(c.whatsappConfirmado)!==a.telefone||!/^55\d{10,11}$/.test(a.telefone)||/revog|arquivad|cancelad|encerrad/i.test(c.status||''))return false;
+    return (String(c.processo||c.numeroProcesso||'').match(/(?<!\d)(?:\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}|\d{20})(?!\d)/g)||[]).some(n=>n.replace(/\D/g,'')===a.numero);
+   };
+   if(!await current()){await row.ref.update({status:'cancelado'});continue}
+   const client=session.client;
+   const number=await client.getNumberId(a.telefone);
+   if(!number?._serialized){await row.ref.update({status:'sem_whatsapp'});continue}
+   if(!ready()||client!==session.client||!await current())continue;
+   const claimed=await privateDb.runTransaction(async tx=>{
+    const latest=await tx.get(row.ref);
+    if(latest.data()?.status!=='pendente'||!latest.updateTime.isEqual(row.updateTime))return false;
+    tx.update(row.ref,{status:'enviando',tentativa:new Date()});return true;
+   });
+   if(!claimed)continue;
+   try{
+    const msg=await client.sendMessage(number._serialized,'Olá! Temos uma atualização do seu processo (final '+a.numero.slice(-4)+').\n\n'+a.tribunal+' • '+a.data+'\n\n'+a.resumo+'\n\nResumo automático do registro do tribunal. Em caso de dúvidas, fale com nossa equipe.\nRodrigues & Amorim');
+    const protocolo=msg?.id?._serialized;
+    await row.ref.update(protocolo?{status:'aceito',protocolo,aceitoEm:new Date()}:{status:'incerto'});
+   }catch{await row.ref.update({status:'incerto'})}
+  }
+ }catch{console.error('Falha ao processar fila de andamentos')}
+ finally{sendingUpdate=false}
+}
+setInterval(deliverUpdates,60000).unref();
