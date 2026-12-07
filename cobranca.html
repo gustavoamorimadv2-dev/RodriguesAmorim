@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cobranças · Rodrigues & Amorim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091426;color:#edf3ff;font:15px system-ui,sans-serif}a{color:#8fceff}header,main{max-width:1240px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #28394e}h1{font-size:30px;margin:8px 0}h2{font-size:18px}small,.muted{color:#9cacc1}.notice,.card{border:1px solid #2a405a;background:#102137;border-radius:16px;padding:22px;margin-bottom:22px}.notice{border-left:4px solid #e1b567}.grid{display:flex;gap:20px;flex-wrap:wrap}.grid .card{flex:1;min-width:200px}.number{font-size:30px;font-weight:650;margin-top:8px}.tools{display:flex;gap:14px;flex-wrap:wrap;margin:24px 0}input,select,button{font:inherit;padding:12px;border-radius:9px;border:1px solid #3d5673;background:#132a43;color:#edf3ff}input{flex:1;min-width:180px}button{cursor:pointer;background:#194777}button:disabled{opacity:.5;cursor:wait}.table{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:16px 12px;border-bottom:1px solid #28394e}th{font-size:12px;text-transform:uppercase;color:#9cacc1}.sent{color:#6fdfb2}.failed,.uncertain{color:#ffc478}#feedback{line-height:1.6}footer{padding:20px 0;color:#9cacc1}dialog{max-width:650px;background:#102137;color:#edf3ff;border:1px solid #456080;border-radius:16px;padding:26px}dialog::backdrop{background:#0009}#detailsText{white-space:pre-wrap;overflow-wrap:anywhere}button.link{background:none;padding:6px 10px} @media(max-width:600px){header,main{padding:18px}h1{font-size:26px}}
+</style>
+<header><div><small>RODRIGUES & AMORIM</small><h1>Cobranças</h1></div><a href="clientes.html">Voltar aos clientes</a></header>
+<main>
+<div class="notice"><strong>Integração C6 aguardando configuração</strong><p>O novo agente ainda não envia cobranças. Programação prevista: WhatsApp às 9h de Brasília, três dias corridos antes do vencimento.</p><p id="legacy" class="muted">Verificando os lembretes existentes…</p></div>
+<div class="grid"><div class="card"><small>Envios confirmados · registros carregados</small><div class="number" id="sent">—</div></div><div class="card"><small>Falhas ou resultado incerto · registros carregados</small><div class="number" id="issues">—</div></div></div>
+<section class="card"><h2>Histórico por cliente</h2><p class="muted">Inclui lembretes já registrados pelo CRM. “Enviado” confirma o envio pelo serviço, sem indicar leitura pelo cliente. Registros antigos podem não conter valor ou texto original.</p>
+<div class="tools"><input id="search" aria-label="Buscar cliente" placeholder="Buscar cliente"><select id="status" aria-label="Filtrar situação"><option value="">Todas as situações</option value="sent">Enviado</option><option value="uncertain">Resultado incerto</option><option value="failed">Falha</option><option value="reserved">Reservado</option><option value="cancelled">Cancelado</option><option value="invalid_phone">Telefone inválido</option><option value="not_registered">Sem WhatsApp</option></select><button id="refresh" disabled>Atualizar</button></div>
+<p id="feedback" role="status">Verificando acesso ao CRM…</p>
+<div class="table"><table><thead><tr><th>Cliente</th><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Situação</th><th>Enviado em</th><th>Registro</th></tr></thead><tbody id="rows"></tbody></table></div><button id="more" hidden>Carregar mais</button>
+<footer>O histórico não permite disparar novamente uma cobrança. Registros com resultado incerto precisam de conferência para evitar duplicidade.</footer></section>
+</main><dialog id="details"><h2>Registro da cobrança</h2><p id="detailsText"></p><form method="dialog"><button>Fechar</button></form></dialog>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js';
+import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js';
+const HISTORY_URL='https://us-central1-rodrigues-amr.cloudfunctions.net/historicoCobrancas';
+const firebaseConfig={
+    apiKey: "AIzaSyAr6ylk4l5Y_gOyv5tmEWAobTyFIbj8GYo",
+    authDomain: "rodrigues-amr.firebaseapp.com",
+    projectId: "rodrigues-amr",
+    storageBucket: "rodrigues-amr.firebasestorage.app",
+    messagingSenderId: "263843276361",
+    appId: "1:263843276361:web:c23cd06dc288ac28c94198",
+    measurementId: "G-DV2CHKJTKF"
+};
+const auth=getAuth(initializeApp(firebaseConfig));
+const $=id=>document.getElementById(id), labels={sent:'Enviado',uncertain:'Resultado incerto',failed:'Falha',reserved:'Reservado',cancelled:'Cancelado',invalid_phone:'Telefone inválido',not_registered:'Sem WhatsApp'};
+let records=[],cursor=null,user=null,generation=0;
+const date=value=>value?new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';
+function render(){
+const name=$('search').value.toLocaleLowerCase('pt-BR'),status=$('status').value;
+$('rows').replaceChildren();
+for(const r of records.filter(r=>r.clientName.toLocaleLowerCase('pt-BR').includes(name)&&(!status||r.status===status))){
+const tr=document.createElement('tr');
+const amount=r.amount===null?'—':typeof r.amount==='number'?r.amount.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'R$ '+r.amount;
+for(const value of [r.clientName,r.installment,amount,r.dueDate?.split('-').reverse().join('/')||'—',labels[r.status]||'Situação desconhecida',date(r.sentAt)]){
+const td=document.createElement('td');td.textContent=value;tr.append(td);
+}tr.children[4].className=r.status;
+const td=document.createElement('td'),b=document.createElement('button');b.textContent='Detalhes';b.className='link';b.onclick=()=>{
+$('detailsText').textContent='Cliente: '+r.clientName+'\nSituação: '+(labels[r.status]||r.status)+'\nOrigem: '+r.engine+'\nRegistrado em: '+date(r.createdAt)+'\n\n'+(r.message||'O texto original não foi armazenado neste registro.');$('details').showModal();};td.append(b);tr.append(td);$('rows').append(tr);
+}
+$('sent').textContent=records.filter(r=>r.status==='sent').length;$('issues').textContent=records.filter(r=>['failed','uncertain'].includes(r.status)).length;
+$('feedback').textContent=records.length?records.length+' registros carregados. Os filtros se aplicam aos registros carregados.':'Nenhum envio registrado.';
+}
+async function load(reset=false){
+if(!user)return;const current=++generation;
+$('refresh').disabled=true;$('more').disabled=true;$('feedback').textContent='Consultando histórico…';
+try{
+const token=await user.getIdToken();
+const response=await fetch(HISTORY_URL+(!reset&&cursor?'?cursor='+encodeURIComponent(cursor):''),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(20000)});
+if(!response.ok)throw new Error(response.status===401?'Entre novamente no CRM.':response.status===403?'Sua conta não tem acesso ao histórico de cobranças.':response.status===404?'O serviço de histórico ainda precisa ser publicado. Nenhum registro foi carregado.':'Não foi possível carregar o histórico. Tente atualizar.');
+const data=await response.json();if(current!==generation)return;if(!Array.isArray(data.items))throw new Error('Resposta inválida do serviço.');
+records=reset?data.items:records.concat(data.items);cursor=data.nextCursor;
+$('legacy').textContent=data.legacyEnabled?'Os lembretes existentes do CRM estão ativados. A migração para o C6 ainda está pendente.':'Os lembretes existentes do CRM estão desativados.';
+$('more').hidden=!cursor;render();
+}catch(error){if(current===generation)$('feedback').textContent=error.message||'Falha ao consultar o histórico.';}
+finally{if(current===generation){$('refresh').disabled=false;$('more').disabled=false;}}
+}
+onAuthStateChanged(auth,value=>{user=value;if(value)load(true);else{generation++;records=[];cursor=null;$('details').close();$('detailsText').textContent='';$('rows').replaceChildren();$('sent').textContent='—';$('issues').textContent='—';$('more').hidden=true;$('refresh').disabled=true;$('feedback').textContent='Entre no CRM pela página de clientes para acessar as cobranças.';$('legacy').textContent='Acesso restrito à equipe do escritório.';}});
+$('refresh').onclick=()=>load(true);$('more').onclick=()=>load();$('search').oninput=render;$('status').onchange=render;
+</script></html>

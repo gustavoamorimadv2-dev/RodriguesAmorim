@@ -22,6 +22,11 @@
         "*.local",
         "*.test.js"
       ]
+    },
+    {
+      "source": "billing-functions",
+      "codebase": "cobrancas-history",
+      "runtime": "nodejs22"
     }
   ],
   "firestore": [
