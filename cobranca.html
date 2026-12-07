@@ -6,6 +6,21 @@
 </style>
 <header><div><small>RODRIGUES & AMORIM</small><h1>Cobranças</h1></div><a href="clientes.html">Voltar aos clientes</a></header>
 <main>
+<section class="card" style="margin-bottom:16px"><h2>WhatsApp Business</h2><p>Vincule o celular do escritório por QR Code.</p><button type="button" id="connectWhatsApp" style="background:#086644;color:white" disabled>Conectar WhatsApp</button><p id="waInfo" role="status" class="muted"></p></section>
+<dialog id="whatsappDialog" aria-labelledby="whatsappTitle">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:16px">
+        <h2 id="whatsappTitle">WhatsApp do escritório</h2>
+        <button id="whatsappClose" class="btn ghost" type="button" aria-label="Fechar">✕</button>
+    </div>
+    <p>Toque em Conectar. No WhatsApp Business do celular, abra Aparelhos conectados, escolha Conectar um aparelho e escaneie o código. Mantenha esta janela aberta até a confirmação.</p>
+    <p id="whatsappStatus" role="status" aria-live="polite"></p>
+    <img style="max-width:100%;width:310px;height:auto" id="whatsappQr" alt="QR code para conectar o WhatsApp" hidden>
+    <button id="whatsappStart" class="btn primary" type="button">Conectar</button>
+    <button id="whatsappFresh" class="btn ghost" type="button" hidden>Gerar novo QR</button>
+    <label hidden><input id="whatsappAutomation" type="checkbox" disabled> Ativar lembretes automáticos três dias antes do vencimento</label>
+    <p id="whatsappBillingStatus" role="status" style="font-size:12px"></p>
+    <p>A sessão é compartilhada com a página Clientes. O pareamento não altera os lembretes existentes.</p>
+</dialog>
 <div class="notice"><strong>Integração C6 aguardando configuração</strong><p>O novo agente ainda não envia cobranças. Programação prevista: WhatsApp às 9h de Brasília, três dias corridos antes do vencimento.</p><p id="legacy" class="muted">Verificando os lembretes existentes…</p></div>
 <div class="grid"><div class="card"><small>Envios confirmados · registros carregados</small><div class="number" id="sent">—</div></div><div class="card"><small>Falhas ou resultado incerto · registros carregados</small><div class="number" id="issues">—</div></div></div>
 <section class="card"><h2>Histórico por cliente</h2><p class="muted">Inclui lembretes já registrados pelo CRM. “Enviado” confirma o envio pelo serviço, sem indicar leitura pelo cliente. Registros antigos podem não conter valor ou texto original.</p>
@@ -62,4 +77,13 @@ finally{if(current===generation){$('refresh').disabled=false;$('more').disabled=
 }
 onAuthStateChanged(auth,value=>{user=value;if(value)load(true);else{generation++;records=[];cursor=null;$('details').close();$('detailsText').textContent='';$('rows').replaceChildren();$('sent').textContent='—';$('issues').textContent='—';$('more').hidden=true;$('refresh').disabled=true;$('feedback').textContent='Entre no CRM pela página de clientes para acessar as cobranças.';$('legacy').textContent='Acesso restrito à equipe do escritório.';}});
 $('refresh').onclick=()=>load(true);$('more').onclick=()=>load();$('search').oninput=render;$('status').onchange=render;
+const waButton=$('connectWhatsApp');
+import('./assets/whatsapp.js?v=20261123').then(({setupWhatsApp})=>{
+ setupWhatsApp(auth);
+ onAuthStateChanged(auth,u=>{
+   waButton.disabled=!u;
+   $('waInfo').textContent=u?'':'Entre no CRM com uma conta autorizada.';
+   if($('whatsappDialog').open)$('whatsappDialog').close();
+ });
+}).catch(()=>{$('waInfo').textContent='Não foi possível carregar a conexão. Atualize a página.'});
 </script></html>
