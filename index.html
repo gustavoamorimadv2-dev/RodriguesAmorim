@@ -689,6 +689,32 @@ select option {
     transition: 0.3s;
 }
 
+.card-marcacoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+.card-marcacao {
+    max-width: 100%;
+    padding: 5px 9px;
+    border: 1px solid rgba(251,191,36,.4);
+    border-radius: 8px;
+    background: rgba(251,191,36,.12);
+    color: #fde68a;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.card-marcacao[aria-pressed="true"] {
+    border-color: rgba(52,211,153,.45);
+    background: rgba(52,211,153,.13);
+    color: #a7f3d0;
+}
+.card-marcacao:focus-visible { outline: 2px solid #93c5fd; }
+.card-marcacao:disabled { opacity: .65; cursor: wait; }
 </style>
 
 <script type="module">
@@ -701,7 +727,6 @@ import {
     addDoc,
     getDocs,
     doc,
-    setDoc,
     updateDoc,
     deleteDoc,
     query,
@@ -1042,7 +1067,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if(cliente.id){
             const docRef = doc(db,"clientes",cliente.id);
-            await setDoc(docRef,cliente);
+            await updateDoc(docRef, cliente);
+            const anterior = todosClientesCache.find(item => item.id === cliente.id);
+            Object.assign(cliente, {...anterior, ...cliente});
         }else{
             const docRef = await addDoc(
                 collection(db,"clientes"),
@@ -1678,6 +1705,59 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ================= CARDS ================= */
 
+    const marcacoesDoCard = [
+        { campo: 'habilitado', concluido: 'Habilitado', pendente: 'Falta habilitar' },
+        { campo: 'contestado', concluido: 'Contestado', pendente: 'Falta contestação' }
+    ];
+
+    function criarMarcacoesDoCard(cliente) {
+        const grupo = document.createElement('div');
+        grupo.className = 'card-marcacoes';
+        grupo.setAttribute('role', 'group');
+        grupo.setAttribute('aria-label', 'Habilitação e contestação');
+
+        for (const {campo, concluido, pendente} of marcacoesDoCard) {
+            const botao = document.createElement('button');
+            botao.type = 'button';
+            botao.className = 'card-marcacao';
+            botao.dataset.marcacao = campo;
+
+            function exibir(alvo, marcado) {
+                alvo.textContent = marcado ? concluido : pendente;
+                alvo.title = 'Alterar para: ' + (marcado ? pendente : concluido);
+                alvo.setAttribute('aria-pressed', String(marcado));
+            }
+
+            exibir(botao, cliente[campo] === true);
+            botao.onclick = async event => {
+                event.stopPropagation();
+                if (!currentUser || cliente.userId !== currentUser.uid || botao.disabled) return;
+                const marcado = cliente[campo] !== true;
+                botao.disabled = true;
+
+                try {
+                    await updateDoc(doc(db, 'clientes', cliente.id), {[campo]: marcado});
+                    cliente[campo] = marcado;
+                    for (const cache of [todosClientesCache, clientesGlobaisCache]) {
+                        const atual = cache.find(item => item.id === cliente.id);
+                        if (atual) atual[campo] = marcado;
+                    }
+                    exibir(botao, marcado);
+                    const botaoAtual = cardsMap[cliente.id]?.querySelector(`[data-marcacao="${campo}"]`);
+                    if (botaoAtual && botaoAtual !== botao) exibir(botaoAtual, marcado);
+                } catch (error) {
+                    console.error('Erro ao salvar marcação do card:', error);
+                    showToast('Não foi possível salvar a marcação. Tente novamente.');
+                } finally {
+                    botao.disabled = false;
+                }
+            };
+            grupo.appendChild(botao);
+        }
+
+        return grupo;
+    }
+
     function criarCard(cliente){
         const status = cliente.status || 'lista-fria';
         const col = document.getElementById(status);
@@ -1844,6 +1924,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <p><strong>Valor:</strong> R$ ${valorCardFormatado}</p>
             <p><strong>Pipeline:</strong> ${textoPipeline}</p>
         `;
+
+        contentDiv.appendChild(criarMarcacoesDoCard(cliente));
 
         let arrayParaDisplay = [];
         if (Array.isArray(cliente.documentos)) {
