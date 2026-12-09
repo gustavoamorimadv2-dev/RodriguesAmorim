@@ -188,6 +188,21 @@ textarea { resize: vertical; }
 .doc-info span { font-size: 13px; font-weight: 500; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
 .btn-view-doc { background: rgba(59, 130, 246, 0.15); color: #3b82f6; border: none; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; transition: 0.2s; }
 .btn-view-doc:hover { background: #3b82f6; color: #fff; }
+.marcacoes-juridico { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.marcacao-juridico {
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(251,191,36,.35);
+    background: rgba(251,191,36,.12);
+    color: #fde68a;
+    font-size: 11px;
+    font-weight: 600;
+}
+.marcacao-juridico.concluida {
+    border-color: rgba(52,211,153,.4);
+    background: rgba(52,211,153,.13);
+    color: #a7f3d0;
+}
 </style>
 </head>
 <body>
@@ -311,7 +326,7 @@ textarea { resize: vertical; }
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
-import { getFirestore, collection, query, getDocs, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
+import { getFirestore, collection, query, getDocs, doc, updateDoc, onSnapshot, where, or } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
 import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-storage.js";
 
@@ -691,6 +706,44 @@ async function carregarClientes(opcoes = {}) {
     }
 }
 
+let marcacoesConfirmadas = null;
+
+function atualizarMarcacoesDoCard(card, cliente) {
+    const marcacoes = marcacoesConfirmadas ? marcacoesConfirmadas.get(cliente.id) : cliente;
+    for (const [campo, concluida, pendente] of [
+        ['habilitado', 'Habilitado', 'Falta habilitar'],
+        ['contestado', 'Contestado', 'Falta contestação']
+    ]) {
+        const selo = card.querySelector(`[data-marcacao="${campo}"]`);
+        const feito = marcacoes?.[campo] === true;
+        selo.textContent = feito ? concluida : pendente;
+        selo.classList.toggle('concluida', feito);
+    }
+}
+
+async function acompanharMarcacoesDoCrm() {
+    await autenticacaoPronta;
+    if (!auth.currentUser) return;
+
+    // Os cards sem uma marcação concluída continuam pendentes no Jurídico.
+    const consulta = query(collection(db, 'clientes'), or(
+        where('habilitado', '==', true),
+        where('contestado', '==', true)
+    ));
+
+    onSnapshot(consulta, { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.metadata.fromCache) return;
+        marcacoesConfirmadas = new Map(snapshot.docs.map(registro => {
+            const {habilitado, contestado} = registro.data();
+            return [registro.id, {habilitado, contestado}];
+        }));
+
+        for (const card of container.querySelectorAll('.card[data-cliente-id]')) {
+            atualizarMarcacoesDoCard(card, {id: card.dataset.clienteId});
+        }
+    }, error => console.error('Erro ao acompanhar marcações do CRM:', error));
+}
+
 function exibirClientes(lista) {
     atualizarResumo(lista);
     
@@ -706,6 +759,7 @@ function exibirClientes(lista) {
         
         card.className = `card ${isLancado ? 'lancado' : ''}`;
         card.id = `card-cliente-${cliente.id}`;
+        card.dataset.clienteId = cliente.id;
         
         let dataFechamentoStr = "";
         try {
@@ -752,6 +806,10 @@ function exibirClientes(lista) {
                 </div>
 
                 <h2>${cliente.nome || "Sem nome"}</h2>
+                <div class="marcacoes-juridico">
+                    <span class="marcacao-juridico" data-marcacao="habilitado"></span>
+                    <span class="marcacao-juridico" data-marcacao="contestado"></span>
+                </div>
                 <p><strong>CPF:</strong> ${cliente.cpf || "-"}</p>
                 <p><strong>Processo:</strong> ${cliente.processo || "Não informado"}</p>
                 <p><strong>Tipo de Processo:</strong> ${cliente.tipoProcesso || cliente.tipo_processo || "Não informado"}</p>
@@ -767,6 +825,7 @@ function exibirClientes(lista) {
             </div>
         `;
         
+        atualizarMarcacoesDoCard(card, cliente);
         card.onclick = () => abrirModalEdicao(cliente);
         container.appendChild(card);
     });
@@ -1046,6 +1105,7 @@ function renderizarDocumentos() {
 }
 
 carregarClientes();
+acompanharMarcacoesDoCrm();
 </script>
 </body>
 </html>
