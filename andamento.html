@@ -606,6 +606,14 @@ header h1 { font-size:24px; color:#fff; font-weight:800; }
 .queue-fixed-item .ra-tribunal{padding:7px;margin:6px 0;max-width:260px}
 .queue-fixed-item .ra-tribunal .ra-texto{font-size:11px}
 .queue-fixed-item .ra-tribunal .ra-tag{font-size:9px}
+
+.ra-acoes{display:flex;align-items:center;justify-content:flex-end;gap:15px;flex-wrap:wrap;min-width:0}
+#ra-consultar{padding:11px 18px;width:auto;white-space:nowrap;flex-shrink:0}
+#ra-progresso{font-size:12px;max-width:380px;line-height:1.5;color:#cbd5e1;text-align:right}
+.ra-nota:not(:empty){color:#cbd5e1;font-size:11px;margin-top:5px;text-align:center}
+.card-footer .queue-pass-button,.card-footer .ra-enviar{width:100%}
+.ra-enviar:disabled,#ra-consultar:disabled{opacity:.58;cursor:default;transform:none}
+@media(max-width:800px){.main header{flex-wrap:wrap;gap:8px;height:auto}.ra-acoes{flex-direction:column-reverse;align-items:flex-start;gap:5px}#ra-progresso{text-align:left}}
 </style>
 
 <script type="module">
@@ -642,7 +650,7 @@ const db = getFirestore(app);
 
 
 const auth = getAuth(app);
-const consultarAndamento = httpsCallable(getFunctions(app, "us-central1"), "consultarTribunalCrm", {timeout: 160000});
+
 
 document.addEventListener('DOMContentLoaded', () => {
 
@@ -656,19 +664,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const modalBackdrop = document.getElementById('modalBackdrop');
     const modalTitle = document.getElementById('modalTitle');
     const modalClientInfo = document.getElementById('modalClientInfo');
-    const inputAndamento = document.getElementById('inputAndamento');
+
     const inputObservacoes = document.getElementById('inputObservacoes');
     const btnFecharModal = document.getElementById('btnFecharModal');
-    const btnEnviarAndamento = document.getElementById('btnEnviarAndamento');
+
     const btnSalvarObs = document.getElementById('btnSalvarObs');
-    const selectMensagemPronta = document.getElementById('selectMensagemPronta');
-    const modalEscolhaMensagem = document.getElementById('modalEscolhaMensagem');
-    const previewMensagemPronta = document.getElementById('previewMensagemPronta');
+
+
+
 
     let currentUser = null;
     let clientesFechados = [];
     let clienteSelecionado = null;
-    let mensagemProntaSelecionada = '';
+
 
     // Fila: os campos abaixo são adicionados somente aos documentos quando o
     // cliente passa pelo andamento. O restante do CRM continua intacto.
@@ -876,15 +884,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return executar();
     }
 
-    window.forcarAtualizacao = async function() {
-        const agora = Date.now();
-        if (agora - ultimaSincronizacaoServidor < REFRESH_COOLDOWN_MS) {
-            showToast('Os dados já foram sincronizados há poucos segundos.');
-            return;
-        }
-        showToast('Buscando dados recentes do servidor...');
-        await fetchClientesFechados({ forcarServidor: true });
-    };
+
 
 
 
@@ -1041,7 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const cadastros=new Map(clientesFechados.map(c=>[c.id,c]));
                 document.querySelectorAll('.ra-tribunal').forEach(bloco=>{
                     const cliente=cadastros.get(bloco.dataset.cliente);
-                    if(cliente)raPintar(bloco,cliente);
+                    if(cliente){raPintar(bloco,cliente);prepararBotao(bloco.closest(".card"),cliente);}
                 });
             }
         }
@@ -1118,7 +1118,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function fetchClientesFechados(opcoes = {}){
         const forcarServidor = Boolean(opcoes.forcarServidor);
-        if(forcarServidor)raSincronizar();
+        if(forcarServidor)await raSincronizar();
 
         if (fetchClientesPromise) {
             if (!forcarServidor) return fetchClientesPromise;
@@ -1167,201 +1167,122 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ================= MENSAGENS PRONTAS DE ANDAMENTO =================
-    function obterPrimeiroNome(cliente){
-        const nomeCompleto = String(cliente?.nome || '').trim();
-        return nomeCompleto ? nomeCompleto.split(/\s+/)[0] : 'cliente';
+function telefone(c){
+ if(c.andamentosWhatsAppAtivos===false)return '';
+ const local=v=>{
+  if(typeof v==='string')v=v.replace(/^tel:/i,'').replace(/[\u202a-\u202e]/g,'');
+  if(typeof v!=='string'||!/^[0-9\s+().-]+$/.test(v))return '';
+  const n=v.replace(/\D/g,'').replace(/^55(?=\d{10,11}$)/,'');
+  return /^[1-9]\d(?:9\d{8}|[2-9]\d{7})$/.test(n)?'55'+n:'';
+ };
+ return c.whatsappConfirmado?local(c.whatsappConfirmado):local(Array.isArray(c.numeros)?c.numeros[0]:c.numeros?.split?.(',')[0]);
+}
+
+    const acaoCrm=httpsCallable(getFunctions(app,'us-central1'),'raAcoesCrm',{timeout:155000});
+    const consultarTodos=document.getElementById('ra-consultar');
+    const progresso=document.getElementById('ra-progresso');
+    const emEnvio=new Set();
+    let emConsulta=false, proximaConsulta=0, falhasLeitura=0;
+    const erroAcao=(err,msg)=>['functions/failed-precondition','functions/permission-denied','functions/unauthenticated'].includes(err?.code)?err.message:msg;
+    function registroAtual(c){
+        return (raLista.get(c.id)||[]).filter(x=>x.clienteId===c.id&&x.texto&&raNumeros(c).includes(x.numero)&&
+            ['PJe','Projudi','eproc','e-SAJ'].includes(x.fonte)&&Number.isFinite(Date.parse(x.data)))
+            .sort((a,b)=>Date.parse(b.data)-Date.parse(a.data))[0];
     }
-
-    function obterNumeroProcesso(cliente){
-        return cliente?.processo || cliente?.numeroProcesso || 'Não informado';
+    function prepararBotao(card,c){
+        const btn=card?.querySelector('.ra-enviar');
+        if(!btn)return;
+        const enviando=emEnvio.has(c.id),r=registroAtual(c);
+        const motivo=enviando?'Aguardando confirmação do WhatsApp':emConsulta?'Consulta em andamento':raEstado!=='ok'?'Aguardando sincronização':
+            !r?'Sem movimentação confirmada':c.andamentosWhatsAppAtivos===false?'WhatsApp desativado':
+            !telefone(c)?'Confira o telefone no cadastro':'';
+        btn.disabled=!!motivo;
+        btn.textContent=enviando?'Enviando…':'Enviar andamento';
+        btn.title=motivo||'Enviar agora pelo WhatsApp do escritório • '+raCNJ(r.numero);
+        const nota=card.querySelector('.ra-nota');
+        nota.textContent=!enviando&&!emConsulta&&raEstado==='ok'?motivo:'';
     }
-
-    function obterMovimentacaoDatajud(cliente){
-        const texto = String(cliente?.datajudUltimoAndamentoTexto || '').trim();
-        if (!texto) return '';
-        const data = new Date(cliente.datajudUltimaMovimentacaoEm);
-        const quando = Number.isFinite(data.getTime())
-            ? ` (${data.toLocaleString('pt-BR', {timeZone:'America/Sao_Paulo'})})` : '';
-        return `${texto}${quando}`;
+    function atualizarBotoes(){
+        const map=new Map(clientesFechados.map(c=>[c.id,c]));
+        document.querySelectorAll('.card .ra-tribunal').forEach(b=>{
+            const c=map.get(b.dataset.cliente);
+            if(c)prepararBotao(b.closest('.card'),c);
+        });
+        consultarTodos.disabled=emConsulta||!currentUser||!!emEnvio.size;
+        consultarTodos.textContent=emConsulta?'Consultando…':'Consultar processos';
+        consultarTodos.setAttribute('aria-busy',String(emConsulta));
     }
-
-    function gerarMensagemAndamento(tipo, cliente, andamentoAtual){
-        const nome = obterPrimeiroNome(cliente);
-        const numeroProcesso = cliente?.datajudNumeroProcesso || obterNumeroProcesso(cliente);
-        const movimentacaoSalva = obterMovimentacaoDatajud(cliente);
-        const descricaoAndamento = movimentacaoSalva || String(andamentoAtual || '').trim() || '[DESCREVER O ANDAMENTO]';
-        const referenciaUltima = movimentacaoSalva ? ` A última movimentação disponível na consulta é: ${movimentacaoSalva}.` : '';
-
-        if(tipo === 'sem_movimentacao'){
-            return `Olá, ${nome}! Tudo bem? Estamos entrando em contato para manter você atualizado(a) sobre o seu processo nº ${numeroProcesso}. No momento, não houve nova movimentação relevante no processo desde a última atualização.${referenciaUltima} Continuamos acompanhando regularmente e, assim que houver qualquer novidade, informaremos você por aqui. Não é necessária nenhuma providência neste momento. Atenciosamente, Grupo Rodrigues & Amorim.`;
+    async function consultarLote(iniciar){
+        if(!currentUser||iniciar&&(emConsulta||emEnvio.size))return;
+        const sessao=raSessao,id=++proximaConsulta;
+        if(iniciar){
+            emConsulta=true;atualizarBotoes();
+            progresso.textContent='Preparando consulta de todos os clientes…';
         }
-
-        return `Olá, ${nome}! Tudo bem? Passando para atualizar você sobre o andamento do seu processo nº ${numeroProcesso}. No momento, houve a seguinte movimentação: ${descricaoAndamento}.  Seguimos acompanhando o processo de perto e, caso seja necessária alguma providência da sua parte, avisaremos você por aqui. Ficamos à disposição! Grupo Rodrigues & Amorim.`;
-    }
-
-    async function gerarAndamentoDatajud(cliente, botao) {
-        if (window.location.protocol !== 'https:') {
-            window.location.assign('https://rodrigues-amr.web.app/andamento.html');
-            return;
-        }
-        if (!auth.currentUser) { showToast('Entre no sistema para consultar.'); return; }
-        const cadastro = String(cliente.processo || cliente.numeroProcesso || '').trim();
-        const numeros = [...new Set(cadastro.match(/(?<!\d)(?:\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}|\d{20})(?!\d)/g) || [])];
-        if (!numeros.length) { showToast('Cadastre o número completo do processo no padrão CNJ.'); return; }
-        let numero = numeros[0];
-        if (numeros.length > 1) {
-            const escolha = window.prompt('Qual processo deseja consultar? Digite a opção:\n' + numeros.map((n, i) => `${i + 1}: ${n}`).join('\n'));
-            if (escolha === null) return;
-            const indice = Number(escolha) - 1;
-            if (!Number.isInteger(indice) || !numeros[indice]) { showToast('Opção de processo inválida.'); return; }
-            numero = numeros[indice];
-        }
-        botao.disabled = true;
-        botao.textContent = 'Consultando DataJud…';
-        const avisoDemora = setTimeout(() => {
-            botao.textContent = 'Aguardando CNJ…';
-            showToast('O DataJud está demorando. A consulta continua em andamento.');
-        }, 20000);
-        try {
-            const {data} = await consultarAndamento({numeroProcesso: numero, idClienteFirebase: cliente.id});
-            if (data.atualizacaoCrm) {
-                Object.assign(cliente, data.atualizacaoCrm);
-                await atualizarCachesAposGravacao(cliente.id, data.atualizacaoCrm);
-            }
-            // A escolha do modelo usa o rascunho salvo, inclusive ao reabrir o card.
-            abrirModal(cliente);
-            showToast('Consulta salva. Escolha a mensagem e revise antes de enviar.');
-        } catch (error) {
-            const mensagem = !error.message || error.message.toLowerCase() === 'internal'
-                ? 'O servidor de consulta está temporariamente indisponível. Tente novamente em instantes.'
-                : error.message;
-            showToast(mensagem);
-        } finally {
-            clearTimeout(avisoDemora);
-            botao.disabled = false;
-            botao.textContent = 'Gerar andamento';
-        }
-    }
-
-    function atualizarMensagemPronta(){
-        if(!selectMensagemPronta || !previewMensagemPronta || !clienteSelecionado) return;
-
-        const tipo = selectMensagemPronta.value;
-        if(!tipo){
-            previewMensagemPronta.innerHTML = '<strong>Pré-visualização</strong>Selecione uma mensagem pronta para preencher o campo de WhatsApp.';
-            return;
-        }
-
-        const mensagem = gerarMensagemAndamento(tipo, clienteSelecionado, '');
-        previewMensagemPronta.innerHTML = `<strong>Pré-visualização</strong>${mensagem.replace(/\n/g, '<br>')}`;
-        inputAndamento.value = mensagem;
-    }
-
-    if(selectMensagemPronta){
-        selectMensagemPronta.onchange = () => {
-            atualizarMensagemPronta();
-        };
-    }
-
-    if(inputAndamento){
-        inputAndamento.addEventListener('input', () => {
-            if(!clienteSelecionado || !selectMensagemPronta || !selectMensagemPronta.value) return;
-
-            if(selectMensagemPronta.value === 'com_movimentacao'){
-                const textoAtual = inputAndamento.value;
-                const marcador = '[DESCREVER O ANDAMENTO]';
-
-                if(textoAtual.includes(marcador)){
-                    atualizarMensagemPronta();
-                }else if(previewMensagemPronta){
-                    previewMensagemPronta.innerHTML = `<strong>Pré-visualização</strong>${textoAtual.replace(/\n/g, '<br>')}`;
+        let repetir=false;
+        try{
+            const {data:p}=await acaoCrm({acao:iniciar?'consultar':'estado'});
+            if(id!==proximaConsulta||sessao!==raSessao)return;
+            falhasLeitura=0;
+            const anterior=emConsulta;
+            emConsulta=p.status==='executando';
+            if(emConsulta){
+                repetir=true;
+                progresso.textContent=p.concluidos+' de '+p.distintos+' processos consultados · '+p.cadastros+' clientes · '+p.falhas+' sem retorno';
+                if(iniciar)await fetchClientesFechados({forcarServidor:true});
+                else if(p.concluidos&&Date.now()-raUltimaLeitura>30000)await raSincronizar();
+            }else if(p.status!=='ausente'){
+                progresso.textContent=p.status==='interrompido'?'Consulta interrompida. Clique para retomar.':
+                    p.status==='sem_processos'?'Nenhum processo válido.':
+                    'Última consulta · '+p.concluidos+' de '+p.distintos+' processos · '+p.gravacoes+(p.gravacoes===1?' registro atualizado':' registros atualizados')+' · '+p.falhas+' sem retorno · '+p.invalidos+(p.invalidos===1?' inválido':' inválidos');
+                if(anterior||iniciar){
+                    await fetchClientesFechados({forcarServidor:true});
+                    if(p.status!=='interrompido')showToast('Consulta concluída. Confira o resultado no topo da página.');
                 }
             }
-        });
-    }
-
-
-    function abrirModalEscolhaMensagem(cliente){
-        clienteSelecionado = cliente;
-        mensagemProntaSelecionada = '';
-
-        if(selectMensagemPronta){
-            selectMensagemPronta.value = '';
-        }
-
-        if(previewMensagemPronta){
-            previewMensagemPronta.innerHTML = '<strong>Pré-visualização</strong>Selecione uma mensagem pronta para preencher o campo de WhatsApp.';
-        }
-
-        if(modalEscolhaMensagem){
-            modalEscolhaMensagem.style.display = 'flex';
+        }catch(err){
+            if(id!==proximaConsulta||sessao!==raSessao)return;
+            repetir=emConsulta&&++falhasLeitura<4&&!['functions/permission-denied','functions/unauthenticated'].includes(err?.code);
+            emConsulta=repetir;
+            progresso.textContent=erroAcao(err,repetir?'Verificando a consulta no servidor…':'Não foi possível acompanhar a consulta. Atualize a página.');
+        }finally{
+            if(id===proximaConsulta&&sessao===raSessao){
+                atualizarBotoes();
+                if(repetir)setTimeout(()=>{if(id===proximaConsulta&&sessao===raSessao)consultarLote(false)},8000);
+            }
         }
     }
-
-    function fecharModalEscolhaMensagem(){
-        if(modalEscolhaMensagem){
-            modalEscolhaMensagem.style.display = 'none';
-        }
-        clienteSelecionado = null;
-        mensagemProntaSelecionada = '';
-    }
-
-    function selecionarMensagemPronta(tipo){
-        if(!clienteSelecionado) return;
-
-        mensagemProntaSelecionada = tipo;
-
-        if(selectMensagemPronta){
-            selectMensagemPronta.value = tipo;
-        }
-
-        if(modalEscolhaMensagem){
-            modalEscolhaMensagem.style.display = 'none';
-        }
-
-        modalTitle.innerText = `Andamento: ${clienteSelecionado.nome}`;
-
-        if(tipo === 'com_movimentacao'){
-            inputAndamento.value = gerarMensagemAndamento(tipo, clienteSelecionado, '[DESCREVER O ANDAMENTO]');
-        }else{
-            inputAndamento.value = gerarMensagemAndamento(tipo, clienteSelecionado, '');
-        }
-
-        inputObservacoes.value = clienteSelecionado.obs || '';
-
-        modalBackdrop.style.display = 'flex';
-
-        if(previewMensagemPronta){
-            previewMensagemPronta.innerHTML = `<strong>Mensagem selecionada</strong>${inputAndamento.value.replace(/\n/g, '<br>')}`;
+    consultarTodos.onclick=()=>consultarLote(true);
+    async function enviarCard(c){
+        const r=registroAtual(c);
+        if(!r||emConsulta||emEnvio.has(c.id)||raEstado!=='ok'||!currentUser)return;
+        const sessao=raSessao;
+        emEnvio.add(c.id);atualizarBotoes();
+        try{
+            const {data}=await acaoCrm({acao:'enviar',clienteId:c.id,nome:c.nome,numeros:c.numeros??null,whatsappConfirmado:c.whatsappConfirmado??null,
+                numero:r.numero,data:r.data,texto:r.texto,estado:r.estado});
+            if(sessao!==raSessao)return;
+            document.getElementById('ra-conectar').hidden=true;
+            if(data.patch){
+                await atualizarCachesAposGravacao(c.id,data.patch);
+                renderCards();
+            }else await fetchClientesFechados({forcarServidor:true});
+            showToast(data.status==='anterior'?'Esta movimentação já foi enviada.':'Andamento enviado pelo WhatsApp.');
+        }catch(err){
+            const mensagem=erroAcao(err,'Envio sem confirmação. Confira o WhatsApp antes de repetir.');
+            showToast(mensagem);
+            if(mensagem.startsWith('Conecte o WhatsApp')) {
+                const link=document.getElementById('ra-conectar');
+                link.hidden=false;
+            }
+        }finally{
+            emEnvio.delete(c.id);atualizarBotoes();
         }
     }
-
-    /*
-     * As funções acima estão dentro de um <script type="module">.
-     * Por isso, funções locais do módulo não ficam disponíveis para onclick=""
-     * inline no HTML. Estas três referências expõem somente as funções dos
-     * botões do modal de escolha, sem alterar a lógica existente.
-     */
-    window.selecionarMensagemPronta = selecionarMensagemPronta;
-    window.fecharModalEscolhaMensagem = fecharModalEscolhaMensagem;
-
-    function abrirModal(cliente) {
-        clienteSelecionado = cliente;
-        
-        // Título e saudação padrão
-        modalTitle.innerText = `Andamento: ${cliente.nome}`;
-        inputAndamento.value = `Olá ${cliente.nome.split(' ')[0]}, tudo bem?\nAqui é do setor de andamento da AMR ADV. \n\nA atualização do seu processo é: \n\n`;
-        inputObservacoes.value = cliente.obs || '';
-
-        if(selectMensagemPronta){
-            selectMensagemPronta.value = '';
-        }
-
-        if(previewMensagemPronta){
-            previewMensagemPronta.innerHTML = '<strong>Pré-visualização</strong>Selecione uma mensagem pronta para preencher o campo de WhatsApp.';
-        }
-        
+    function abrirModal(cliente){
+        clienteSeleccionado=cliente;
+        modalTitle.textContent=cliente.nome;
+        inputObservacoes.value=cliente.obs||"";
         // Renderizar Detalhes do Cliente no Modal
         modalClientInfo.innerHTML = `
             <p><strong>CPF/CNPJ:</strong> ${cliente.cpf || 'Não informado'}</p>
@@ -1380,7 +1301,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </p>
         `;
 
-        abrirModalEscolhaMensagem(cliente);
+        modalBackdrop.style.display = 'flex';
 
         const statusSelect = document.getElementById('modalStatusFila');
         if(statusSelect){
@@ -1396,7 +1317,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnFecharModal.onclick = () => {
         modalBackdrop.style.display = 'none';
         clienteSelecionado = null;
-        mensagemProntaSelecionada = '';
+
     };
 
     btnSalvarObs.onclick = async () => {
@@ -1427,80 +1348,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    btnEnviarAndamento.onclick = async () => {
-        if(!clienteSelecionado) return;
 
-        const texto = inputAndamento.value.trim();
-        const novaObs = inputObservacoes.value.trim();
-
-        if(!texto) {
-            showToast("Escreva o andamento antes de enviar.");
-            return;
-        }
-
-        if(!clienteSelecionado.numeros) {
-            showToast("Cliente não possui número de telefone cadastrado.");
-            return;
-        }
-
-        const numeroLimpo = clienteSelecionado.numeros.split(',')[0].replace(/\D/g, '');
-        
-        if(!numeroLimpo) {
-            showToast("Número de telefone inválido.");
-            return;
-        }
-
-        const mensagemFinal = texto;
-
-        try {
-            btnEnviarAndamento.disabled = true;
-            btnEnviarAndamento.innerText = "Salvando...";
-
-            const dataAgora = new Date().toISOString();
-            const docRef = doc(db, "clientes", clienteSelecionado.id);
-            // Sempre que passa, recebe uma nova posição no FINAL da fila.
-            // Isso é o que impede o cliente de voltar para o mesmo lugar.
-            const maiorOrdem = clientesFechados.reduce((maior,c) => {
-                const n = Number(c.filaOrdem);
-                return Number.isFinite(n) ? Math.max(maior,n) : maior;
-            }, clientesFechados.length);
-            const novaFilaOrdem = maiorOrdem + 1;
-
-            await updateDoc(docRef, { 
-                dataUltimoAndamento: dataAgora,
-                ultimoAndamentoTexto: mensagemFinal,
-                obs: novaObs,
-                statusAndamento: '',
-                filaOrdem: novaFilaOrdem,
-                filaUltimaPassagem: dataAgora,
-                filaUltimaPassagemPor: currentUser?.email || ''
-            });
-
-            await atualizarCachesAposGravacao(clienteSelecionado.id, {
-                dataUltimoAndamento: dataAgora,
-                ultimoAndamentoTexto: mensagemFinal,
-                obs: novaObs,
-                statusAndamento: '',
-                filaOrdem: novaFilaOrdem,
-                filaUltimaPassagem: dataAgora,
-                filaUltimaPassagemPor: currentUser?.email || ''
-            });
-
-            const waUrl = `https://wa.me/55${numeroLimpo}?text=${encodeURIComponent(mensagemFinal)}`;
-            window.open(waUrl, '_blank');
-
-            showToast("Andamento e observações salvos. WhatsApp aberto!");
-            modalBackdrop.style.display = 'none';
-            renderCards();
-            
-        } catch (error) {
-            console.error("Erro ao salvar andamento:", error);
-            showToast("Erro ao registrar o andamento no sistema.");
-        } finally {
-            btnEnviarAndamento.disabled = false;
-            btnEnviarAndamento.innerHTML = "↗️ Enviar via WhatsApp";
-        }
-    };
 
     function renderCards(){
         montarFila();
@@ -1563,26 +1411,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     <p><strong>Estado:</strong> ${estado}</p>
                     <p style="word-break:break-all;"><strong>Processo:</strong> ${raEscape(todosProcessos)}</p>
                     <div class="queue-pos">${pendente ? `Posição na fila: ${posicao}º` : 'Aguardando completar 10 dias para retornar à fila'}</div>
-                    <div class="card-observacao"><strong>Observações Internas</strong><p title="${String(textoObs).replace(/"/g,'&quot;')}">${textoObs}</p></div>
-                    ${textoAndamento ? `<div class="ultimo-andamento"><strong>Último Andamento Enviado</strong><p title="${String(textoAndamento).replace(/"/g,'&quot;')}">${textoAndamento}</p></div>` : `<div class="ultimo-andamento" style="opacity:.5;"><strong>Último Andamento Enviado</strong><p style="font-style:italic;">Nenhum andamento registrado ainda no sistema.</p></div>`}
+                    <div class="card-observacao"><strong>Observações Internas</strong><p title="${String(textoObs).replace(/"/g,'&quot;')}">${raEscape(textoObs)}</p></div>
+                    ${textoAndamento ? `<div class="ultimo-andamento"><strong>Último Andamento Enviado</strong><p title="${String(textoAndamento).replace(/"/g,'&quot;')}">${raEscape(textoAndamento)}</p></div>` : `<div class="ultimo-andamento" style="opacity:.5;"><strong>Último Andamento Enviado</strong><p style="font-style:italic;">Nenhum andamento registrado ainda no sistema.</p></div>`}
                 </div>
                 <div class="card-footer">
                     <div class="queue-pass-button">
-                        <button class="btn btn-blue btn-gerar-andamento" type="button">Gerar andamento</button>
-                        <button class="btn ${pendente ? 'btn-blue' : 'btn-green'} btn-abrir-andamento">💬 ${pendente ? 'Escrever Andamento' : 'Novo Andamento'}</button>
-                        <button class="btn ghost queue-status-button btn-retirar-fila" title="Retirar da fila">⋮</button>
-                    </div>
+                        <button class="btn btn-green ra-enviar" type="button" disabled>Enviar andamento</button>
+
+                    </div><div class="ra-nota"></div>
                 </div>`;
 
             raMontar(card.querySelector('.card-content'),cliente,card.querySelector('.card-observacao'));
-            card.querySelector('.btn-gerar-andamento').onclick = e => { e.stopPropagation(); gerarAndamentoDatajud(cliente, e.currentTarget); };
-            card.querySelector('.btn-abrir-andamento').onclick = e => { e.stopPropagation(); abrirModal(cliente); };
-            card.querySelector('.btn-retirar-fila').onclick = async e => {
-                e.stopPropagation();
-                const escolha = prompt(`Retirar "${cliente.nome || 'cliente'}" da fila.\n\n1 - Revogado\n2 - Arquivado\n3 - Inadimplente\n\nCancelar = não alterar`);
-                const mapa = {'1':'revogado','2':'arquivado','3':'inadimplente'};
-                if(mapa[escolha]) await alterarStatusFila(cliente,mapa[escolha]);
-            };
+            prepararBotao(card,cliente);
+            card.querySelector('.ra-enviar').onclick=e=>{e.stopPropagation();enviarCard(cliente)};
             card.onclick = () => abrirModal(cliente);
 
             if(pendente) gridAberto.appendChild(card); else gridConcluido.appendChild(card);
@@ -1605,6 +1446,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentUser = user;
             fetchClientesFechados();
             raSincronizar();
+            consultarLote(false);
         }else{
             window.location.href = "login.html";
         }
@@ -1647,12 +1489,10 @@ document.addEventListener('DOMContentLoaded', () => {
 <div class="main">
     <header>
         <h1>Setor de Andamento</h1>
-        <div style="display:flex; align-items:center; gap:12px;">
-            <div style="font-size: 14px; color: rgba(255,255,255,0.7);">
-                <!-- <-- ALTERADO DE 5 PARA 10 DIAS -->
-                Fila automática: ao passar, o cliente vai para o final; após 10 dias, retorna ao ciclo.
-            </div>
-            <button class="btn ghost" onclick="forcarAtualizacao()" title="Sincronizar dados com o servidor" style="width:auto; padding:10px 14px;">🔄 Sincronizar</button>
+        <div class="ra-acoes">
+            <div id="ra-progresso" role="status" aria-live="polite">Consulta pública de todos os clientes fechados</div>
+            <a hidden id="ra-conectar" style="color:#99f6e4;font-size:13px" href="clientes.html">Conectar WhatsApp em Clientes</a>
+            <button class="btn btn-blue" type="button" id="ra-consultar" disabled>Consultar processos</button>
         </div>
     </header>
 
@@ -1694,28 +1534,6 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
 </div>
 
-<div class="modal-backdrop" id="modalEscolhaMensagem">
-    <div class="modal-mensagem-escolha">
-        <h3>Escolha a mensagem para enviar</h3>
-        <p>Selecione o modelo de mensagem que deseja utilizar para este cliente. Os dados do nome e do processo serão preenchidos automaticamente.</p>
-
-        <div class="opcoes-mensagens-prontas">
-            <button id="btnMensagemComMovimentacao" class="opcao-mensagem-pronta" type="button" onclick="selecionarMensagemPronta('com_movimentacao')">
-                <strong>Mensagem 1 — Com movimentação</strong>
-                <span>Informa ao cliente que houve uma movimentação no processo e permite descrever o andamento ocorrido.</span>
-            </button>
-
-            <button id="btnMensagemSemMovimentacao" class="opcao-mensagem-pronta" type="button" onclick="selecionarMensagemPronta('sem_movimentacao')">
-                <strong>Mensagem 2 — Sem nova movimentação</strong>
-                <span>Informa que não houve nova movimentação relevante e que o escritório continua acompanhando o processo.</span>
-            </button>
-
-            <button id="btnCancelarEscolhaMensagem" class="opcao-mensagem-pronta cancelar" type="button" onclick="fecharModalEscolhaMensagem()">
-                Cancelar
-            </button>
-        </div>
-    </div>
-</div>
 
 <div class="modal-backdrop" id="modalBackdrop">
     <div class="modal">
@@ -1731,34 +1549,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </button>
         </div>
         
-        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 20px 0;">
-        
-        <h4 style="color:#fff; margin-bottom: 10px; font-size: 14px;">Andamento (WhatsApp)</h4>
-        <p style="font-size: 12px; color: rgba(255,255,255,0.6); margin-bottom: 15px;">
-            A mensagem abaixo será enviada para o WhatsApp do cliente. Salvar move o card para "Concluídos".
-        </p>
-        
-        <div class="mensagens-prontas-box">
-            <label for="selectMensagemPronta">Escolha uma mensagem pronta para enviar</label>
-            <select id="selectMensagemPronta">
-                <option value="">Selecione uma mensagem...</option>
-                <option value="com_movimentacao">Mensagem 1 — Com movimentação</option>
-                <option value="sem_movimentacao">Mensagem 2 — Sem nova movimentação</option>
-            </select>
-            <div class="mensagens-prontas-preview" id="previewMensagemPronta">
-                <strong>Pré-visualização</strong>
-                Selecione uma mensagem pronta para preencher o campo de WhatsApp.
-            </div>
-        </div>
-
-        <textarea id="inputAndamento" placeholder="Digite o andamento do processo aqui..."></textarea>
-        
-        <div class="actions">
-            <button class="btn ghost" id="btnFecharModal">Cancelar</button>
-            <button class="btn btn-green" id="btnEnviarAndamento" style="width: auto;">
-                ↗️ Enviar via WhatsApp
-            </button>
-        </div>
+        <div class="actions"><button type="button" class="btn ghost" id="btnFecharModal">Fechar</button></div>
     </div>
 </div>
 
