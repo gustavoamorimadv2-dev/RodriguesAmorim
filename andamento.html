@@ -591,6 +591,21 @@ header h1 { font-size:24px; color:#fff; font-weight:800; }
     font-size: 11px;
 }
 
+.ra-tribunal{margin-top:12px;padding:12px;background:rgba(15,118,110,.15);border:1px solid rgba(94,234,212,.22);border-radius:9px;overflow-wrap:anywhere;min-width:0}
+.ra-tribunal .ra-tag{font-size:10px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:#99f6e4}
+.ra-tribunal .ra-fonte{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:5px;margin-top:7px;color:#cbd5e1;font-size:11px}
+.ra-tribunal time{font-weight:600;color:#f8fafc;font-variant-numeric:tabular-nums}
+.ra-tribunal .ra-texto{font-size:13px;color:#f8fafc;margin:6px 0 0;white-space:pre-line;line-height:1.46}
+.ra-tribunal .ra-aviso{color:#fde68a;margin-top:5px;font-size:11px;line-height:1.45}
+.ra-tribunal .ra-extra{font-size:10px;color:#bdcbd6;margin-top:5px;line-height:1.4}
+.ra-tribunal details{font-size:12px;margin-top:7px}
+.ra-tribunal summary{cursor:pointer;color:#99f6e4}
+.ra-tribunal .ra-evento+.ra-evento{border-top:1px solid rgba(255,255,255,.15);padding-top:6px;margin-top:9px}
+.ra-tribunal.sem-registro{background:rgba(15,23,42,.32);border-color:rgba(255,255,255,.11)}
+.ra-tribunal.sem-registro .ra-tag{color:#cbd5e1}
+.queue-fixed-item .ra-tribunal{padding:7px;margin:6px 0;max-width:260px}
+.queue-fixed-item .ra-tribunal .ra-texto{font-size:11px}
+.queue-fixed-item .ra-tribunal .ra-tag{font-size:9px}
 </style>
 
 <script type="module">
@@ -832,7 +847,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function buscarFechadosNoServidor() {
-        // ÚNICA consulta de leitura ao Firestore nesta página.
+        // Carga da fila. As movimentações são lidas separadamente no servidor.
         const q = query(collection(db, 'clientes'), where('status', '==', 'fechado'));
         const snapshot = await getDocs(q);
         const lista = normalizarFechadosDoSnapshot(snapshot);
@@ -937,6 +952,106 @@ document.addEventListener('DOMContentLoaded', () => {
         return itens;
     }
 
+    // Registros do tribunal e mensagens enviadas têm origens e datas independentes.
+    const raEscape = valor => String(valor ?? '').replace(/[&<>"']/g, c => ({
+        '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+    })[c]);
+    const raCNJ = n => n.replace(/^(\d{7})(\d{2})(\d{4})(\d)(\d{2})(\d{4})$/, '$1-$2.$3.$4.$5.$6');
+    function raNumeros(cliente) {
+        const campos=[cliente.processo,cliente.numeroProcesso,cliente.processos].flat()
+            .map(p=>typeof p==='string'?p:p?.numeroProcesso||'').join(' ')
+            .replace(/(\d{7})\.-(?=\d{2}\.)/g,'$1-');
+        const numeros=campos.match(/(?<!\d)(?:\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}|\d{20})(?!\d)/g)||[];
+        return [...new Set(numeros.map(n=>n.replace(/\D/g,'')))];
+    }
+    function raData(v,soData=false) {
+        if(!v || !Number.isFinite(Date.parse(v))) return '';
+        if(soData) return v.slice(0,10).split('-').reverse().join('/');
+        return new Date(v).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'});
+    }
+    function raEvento(r,mostrarNumero) {
+        const data=raData(r.data,r.apenasData);
+        const fonte=[r.tribunal,r.fonte].filter(Boolean).map(raEscape).join(' · ');
+        const aviso=r.estado==='pendente' ? 'Consulta pendente'+(raData(r.tentativa)?' em '+raData(r.tentativa):'') :
+            r.estado==='aguardando' ? 'Aguardando consulta pública' : '';
+        let texto='';
+        if(data && r.texto) {
+            const bloco='<div class="ra-texto">'+raEscape(r.texto)+'</div>';
+            texto=r.texto.length>215?'<details><summary>'+raEscape(r.texto.slice(0,180))+'… Ler íntegra</summary>'+bloco+'</details>':bloco;
+        }
+        return '<div class="ra-evento">'+
+            (mostrarNumero?'<div class="ra-extra">'+raEscape(raCNJ(r.numero))+'</div>':'')+
+            '<div class="ra-fonte">'+fonte+(data?'<time>'+raEscape(data)+'</time>':'')+'</div>'+
+            texto+(aviso?'<div class="ra-aviso">'+raEscape(aviso)+(texto?' · Último registro confirmado acima':'')+'</div>':'')+
+            (texto&&raData(r.consulta)?'<div class="ra-extra">Consultado em '+raEscape(raData(r.consulta))+'</div>':'')+
+            '</div>';
+    }
+    function raConteudo(cliente,porCliente,estado) {
+        const cnjs=raNumeros(cliente);
+        const lista=(porCliente.get(cliente.id)||[]).filter(r=>r.clienteId===cliente.id &&
+            cnjs.includes(r.numero) && ['PJe','eproc','Projudi','e-SAJ'].includes(r.fonte));
+        lista.sort((a,b)=>(Date.parse(b.data)||0)-(Date.parse(a.data)||0));
+        const extra=[];
+        if(!cnjs.length) extra.push('Confira o número do processo no cadastro.');
+        else if(estado==='carregando'&&!lista.length) extra.push('Buscando movimentação…');
+        else if(estado==='ok'&&!lista.length) extra.push('Sem consulta vinculada a este número.');
+        else if(estado==='ok'&&lista.length<cnjs.length) extra.push('Há processo sem consulta vinculada.');
+        if(estado==='erro'&&cnjs.length) extra.push('Falha ao sincronizar. Atualize a página para tentar novamente.');
+        return '<div class="ra-tag">Última movimentação do tribunal</div>'+
+            lista.map(r=>raEvento(r,cnjs.length>1||!cliente.processo)).join('')+
+            extra.map(msg=>'<div class="ra-aviso">'+msg+'</div>').join('');
+    }
+
+    const raLer = httpsCallable(getFunctions(app,'us-central1'),'raMovimentosCrm',{timeout:65000});
+    let raLista=new Map(), raEstado='carregando', raSessao=0, raBuscando=false, raUltimaLeitura=0;
+    function raPintar(bloco,cliente) {
+        const html=raConteudo(cliente,raLista,raEstado);
+        if(bloco.innerHTML!==html) bloco.innerHTML=html;
+        bloco.classList.toggle('sem-registro',!bloco.querySelector('.ra-texto'));
+    }
+    function raMontar(container,cliente,antesDe=null) {
+        const bloco=document.createElement('section');
+        bloco.className='ra-tribunal';
+        bloco.dataset.cliente=cliente.id;
+        bloco.addEventListener('click',e=>{ if(e.target.closest('details'))e.stopPropagation(); });
+        raPintar(bloco,cliente);
+        container.insertBefore(bloco,antesDe);
+    }
+    async function raSincronizar() {
+        if(raBuscando||!auth.currentUser) return;
+        const sessao=raSessao;
+        raBuscando=true;
+        try {
+            const {data}=await raLer({});
+            if(sessao!==raSessao) return;
+            if(!Array.isArray(data?.registros))throw Error('Resposta incompleta');
+            const novos=new Map();
+            for(const linha of data.registros) {
+                if(!novos.has(linha.clienteId))novos.set(linha.clienteId,[]);
+                novos.get(linha.clienteId).push(linha);
+            }
+            raLista=novos;
+            raEstado='ok';
+        } catch {
+            if(sessao===raSessao)raEstado='erro';
+        } finally {
+            if(sessao===raSessao){
+                raBuscando=false;
+                raUltimaLeitura=Date.now();
+                const cadastros=new Map(clientesFechados.map(c=>[c.id,c]));
+                document.querySelectorAll('.ra-tribunal').forEach(bloco=>{
+                    const cliente=cadastros.get(bloco.dataset.cliente);
+                    if(cliente)raPintar(bloco,cliente);
+                });
+            }
+        }
+    }
+    function raAtualizarSeVisivel(){
+        if(!document.hidden && Date.now()-raUltimaLeitura>=300000)raSincronizar();
+    }
+    document.addEventListener('visibilitychange',raAtualizarSeVisivel);
+    setInterval(raAtualizarSeVisivel,300000);
+
     function atualizarPainelFila(){
         const ativos = clientesFechados.filter(c => !estaForaDaFila(c));
         const pendentes = ativos.filter(clienteEstaPendente);
@@ -966,6 +1081,7 @@ document.addEventListener('DOMContentLoaded', () => {
             select.innerHTML = `<option value="revogado">Revogado</option><option value="arquivado">Arquivado</option><option value="inadimplente">Inadimplente</option><option value="">Voltar para fila</option>`;
             select.value = statusFila(cliente);
             select.onchange = async () => await alterarStatusFila(cliente,select.value);
+            raMontar(item,cliente);
             item.appendChild(select);
             lista.appendChild(item);
         });
@@ -1002,6 +1118,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function fetchClientesFechados(opcoes = {}){
         const forcarServidor = Boolean(opcoes.forcarServidor);
+        if(forcarServidor)raSincronizar();
 
         if (fetchClientesPromise) {
             if (!forcarServidor) return fetchClientesPromise;
@@ -1427,7 +1544,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const cpf = cliente.cpf || 'Não informado';
             const estado = cliente.estado || 'Não informado';
-            const todosProcessos = cliente.processo || 'Não informado';
+            const todosProcessos = cliente.processo || raNumeros(cliente).map(raCNJ).join(', ') || 'Não informado';
             const textoAndamento = cliente.ultimoAndamentoTexto || '';
             const textoObs = cliente.obs || 'Nenhuma observação registrada.';
             const posicao = pendente ? ordenados.filter(x => x.pendente).findIndex(x => x.cliente.id === cliente.id) + 1 : 0;
@@ -1444,7 +1561,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="card-content">
                     <p><strong>CPF/CNPJ:</strong> ${cpf}</p>
                     <p><strong>Estado:</strong> ${estado}</p>
-                    <p style="word-break:break-all;"><strong>Processo:</strong> ${todosProcessos}</p>
+                    <p style="word-break:break-all;"><strong>Processo:</strong> ${raEscape(todosProcessos)}</p>
                     <div class="queue-pos">${pendente ? `Posição na fila: ${posicao}º` : 'Aguardando completar 10 dias para retornar à fila'}</div>
                     <div class="card-observacao"><strong>Observações Internas</strong><p title="${String(textoObs).replace(/"/g,'&quot;')}">${textoObs}</p></div>
                     ${textoAndamento ? `<div class="ultimo-andamento"><strong>Último Andamento Enviado</strong><p title="${String(textoAndamento).replace(/"/g,'&quot;')}">${textoAndamento}</p></div>` : `<div class="ultimo-andamento" style="opacity:.5;"><strong>Último Andamento Enviado</strong><p style="font-style:italic;">Nenhum andamento registrado ainda no sistema.</p></div>`}
@@ -1457,6 +1574,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                 </div>`;
 
+            raMontar(card.querySelector('.card-content'),cliente,card.querySelector('.card-observacao'));
             card.querySelector('.btn-gerar-andamento').onclick = e => { e.stopPropagation(); gerarAndamentoDatajud(cliente, e.currentTarget); };
             card.querySelector('.btn-abrir-andamento').onclick = e => { e.stopPropagation(); abrirModal(cliente); };
             card.querySelector('.btn-retirar-fila').onclick = async e => {
@@ -1478,9 +1596,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /* ================= LOGIN ================= */
     onAuthStateChanged(auth, user => {
+        raSessao++;
+        raBuscando=false;
+        raLista=new Map();
+        raEstado='carregando';
+        document.querySelectorAll('.ra-tribunal').forEach(el=>el.remove());
         if(user){
             currentUser = user;
             fetchClientesFechados();
+            raSincronizar();
         }else{
             window.location.href = "login.html";
         }
