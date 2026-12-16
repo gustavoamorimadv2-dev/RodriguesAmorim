@@ -625,6 +625,11 @@ header h1 { font-size:24px; color:#fff; font-weight:800; }
 #ra-revisao>div{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
 #ra-revisao button{width:auto;padding:11px 14px}
 #ra-revisao button:disabled{opacity:.5;cursor:default}
+.ra-local{color:#8af3d6;font-size:11px;font-weight:600;line-height:1.5;margin-top:7px}
+.ra-local[data-nivel="restrito"]{color:#fdba74}
+.ra-local[data-nivel="revisar"]{color:#fcd34d}
+.ra-local[data-nivel="cadastro"]{color:#fda4af}
+#ra-contagem{font-size:12px;color:#a7f3d0;margin-top:5px;max-width:540px;line-height:1.45}
 </style>
 
 <script type="module">
@@ -983,7 +988,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function raEvento(r,mostrarNumero) {
         const data=raData(r.data,r.apenasData);
         const fonte=[r.tribunal,r.fonte].filter(Boolean).map(raEscape).join(' · ');
-        const aviso=r.estado==='pendente' ? 'Consulta pendente'+(raData(r.tentativa)?' em '+raData(r.tentativa):'') :
+        const rt={autenticar:'Identificação exigida pelo tribunal',restrito:'Acesso restrito · confira a senha ou a habilitação',verificacao:'Verificação humana no portal',nao_localizado:'Sem resultado público · conferir no tribunal',indisponivel:'Portal indisponível · nova tentativa necessária',sem_evento:'Processo localizado sem evento público',revisar:'Conferir resposta do tribunal',confirmado:'Consulta confirmada no iMac'};
+        const local=Object.hasOwn(rt,r.local)?rt[r.local]:'';
+        const nivel=['autenticar','restrito','verificacao'].includes(r.local)?'restrito':r.local==='confirmado'?'ok':'revisar';
+        const selo=local?'<div class="ra-local" data-nivel="'+nivel+'">'+local+(raData(r.verificadaEm)?' · '+raEscape(raData(r.verificadaEm)):'')+'</div>':'';
+        const aviso=local?(r.estado==='pendente'&&r.texto?'Última movimentação confirmada acima':''):r.estado==='pendente' ? 'Consulta pendente'+(raData(r.tentativa)?' em '+raData(r.tentativa):'') :
             r.estado==='aguardando' ? 'Aguardando consulta pública' : '';
         let texto='';
         if(data && r.texto) {
@@ -993,8 +1002,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return '<div class="ra-evento">'+
             (mostrarNumero?'<div class="ra-extra">'+raEscape(raCNJ(r.numero))+'</div>':'')+
             '<div class="ra-fonte">'+fonte+(data?'<time>'+raEscape(data)+'</time>':'')+'</div>'+
-            texto+(aviso?'<div class="ra-aviso">'+raEscape(aviso)+(texto?' · Último registro confirmado acima':'')+'</div>':'')+
-            (texto&&raData(r.consulta)?'<div class="ra-extra">Consultado em '+raEscape(raData(r.consulta))+'</div>':'')+
+            texto+selo+(aviso?'<div class="ra-aviso">'+raEscape(aviso)+(texto&&!local?' · Último registro confirmado acima':'')+'</div>':'')+
+            (texto&&raData(r.consulta)&&r.local!=='confirmado'?'<div class="ra-extra">Consultado em '+raEscape(raData(r.consulta))+'</div>':'')+
             '</div>';
     }
     function raConteudo(cliente,porCliente,estado) {
@@ -1003,7 +1012,7 @@ document.addEventListener('DOMContentLoaded', () => {
             cnjs.includes(r.numero) && ['PJe','eproc','Projudi','e-SAJ'].includes(r.fonte));
         lista.sort((a,b)=>(Date.parse(b.data)||0)-(Date.parse(a.data)||0));
         const extra=[];
-        if(!cnjs.length) extra.push('Confira o número do processo no cadastro.');
+        if(!cnjs.length)return '<div class="ra-tag">Consulta ao tribunal</div><div class="ra-local" data-nivel="cadastro">Confira o cadastro · informe os 20 dígitos do processo.</div>';
         else if(estado==='carregando'&&!lista.length) extra.push('Buscando movimentação…');
         else if(estado==='ok'&&!lista.length) extra.push('Sem consulta vinculada a este número.');
         else if(estado==='ok'&&lista.length<cnjs.length) extra.push('Há processo sem consulta vinculada.');
@@ -1042,6 +1051,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 novos.get(linha.clienteId).push(linha);
             }
             raLista=novos;
+            const estados=new Map();
+            for(const r of data.registros){
+                const ok=!!r.texto&&r.estado==='confirmado';
+                estados.set(r.numero,(estados.get(r.numero)??true)&&ok);
+            }
+            const ok=[...estados.values()].filter(Boolean).length;
+            document.getElementById('ra-contagem').textContent='Situação atual · '+ok+' confirmados · '+(estados.size-ok)+' para conferir';
             raEstado='ok';
         } catch {
             if(sessao===raSessao)raEstado='erro';
@@ -1245,7 +1261,7 @@ function telefone(c){
             }else if(p.status!=='ausente'){
                 progresso.textContent=p.status==='interrompido'?'Consulta interrompida. Clique para retomar.':
                     p.status==='sem_processos'?'Nenhum processo válido.':
-                    'Última consulta · '+p.concluidos+' de '+p.distintos+' processos · '+p.gravacoes+(p.gravacoes===1?' registro atualizado':' registros atualizados')+' · '+p.falhas+' sem retorno · '+p.invalidos+(p.invalidos===1?' inválido':' inválidos');
+                    'Lote do servidor · '+p.concluidos+' de '+p.distintos+' processos · '+p.gravacoes+(p.gravacoes===1?' registro atualizado':' registros atualizados')+' · '+p.falhas+' sem retorno · '+p.invalidos+(p.invalidos===1?' inválido':' inválidos');
                 if(anterior||iniciar){
                     await fetchClientesFechados({forcarServidor:true});
                     if(p.status!=='interrompido')showToast('Consulta concluída. Confira o resultado no topo da página.');
@@ -1520,6 +1536,7 @@ function telefone(c){
     /* ================= LOGIN ================= */
     onAuthStateChanged(auth, user => {
         raSessao++;
+        document.getElementById('ra-contagem').textContent='';
         if(revisao.open)revisao.close();
         limparWeb();
         raBuscando=false;
@@ -1572,7 +1589,7 @@ function telefone(c){
 
 <div class="main">
     <header>
-        <h1>Setor de Andamento</h1>
+        <div><h1>Setor de Andamento</h1><div id="ra-contagem" role="status"></div></div>
         <div class="ra-acoes">
             <div id="ra-progresso" role="status" aria-live="polite">Consulta pública de todos os clientes fechados</div>
             <button class="btn btn-blue" type="button" id="ra-consultar" disabled>Consultar processos</button>
