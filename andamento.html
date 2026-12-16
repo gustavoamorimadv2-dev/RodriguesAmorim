@@ -614,6 +614,17 @@ header h1 { font-size:24px; color:#fff; font-weight:800; }
 .card-footer .queue-pass-button,.card-footer .ra-enviar{width:100%}
 .ra-enviar:disabled,#ra-consultar:disabled{opacity:.58;cursor:default;transform:none}
 @media(max-width:800px){.main header{flex-wrap:wrap;gap:8px;height:auto}.ra-acoes{flex-direction:column-reverse;align-items:flex-start;gap:5px}#ra-progresso{text-align:left}}
+#ra-revisao{margin:auto;background:#132334;color:#f8fafc;width:min(480px,94vw);max-height:90vh;padding:24px;border:1px solid #385268;border-radius:18px;box-shadow:0 25px 80px #0006;overflow:auto}
+#ra-revisao::backdrop{background:#020817b8}
+#ra-revisao h3{font-size:20px}
+#ra-revisao p,#ra-revisao label,#ra-revisao small,#ra-abrir:not([hidden]){display:block;line-height:1.5;margin:10px 0;color:#dbe7f3;font-size:14px;overflow-wrap:anywhere}
+#ra-revisao #ra-destino,#ra-abrir:not([hidden]){color:#99f6e4;font-weight:600}
+#ra-revisao label{font-weight:600;margin:18px 0 6px}
+#ra-revisao textarea{box-sizing:border-box;width:100%;padding:12px;border:1px solid #405569;background:#f8fafc;color:#152334;border-radius:10px;font-family:inherit;font-size:14px;line-height:1.5;resize:vertical}
+#ra-revisao small{font-size:12px;color:#cbd5e1}
+#ra-revisao>div{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px}
+#ra-revisao button{width:auto;padding:11px 14px}
+#ra-revisao button:disabled{opacity:.5;cursor:default}
 </style>
 
 <script type="module">
@@ -1193,14 +1204,14 @@ function telefone(c){
         const btn=card?.querySelector('.ra-enviar');
         if(!btn)return;
         const enviando=emEnvio.has(c.id),r=registroAtual(c);
-        const motivo=enviando?'Aguardando confirmação do WhatsApp':emConsulta?'Consulta em andamento':raEstado!=='ok'?'Aguardando sincronização':
+        const motivo=enviando?'Preparando mensagem para o WhatsApp Web':emConsulta?'Consulta em andamento':raEstado!=='ok'?'Aguardando sincronização':
             !r?'Sem movimentação confirmada':c.andamentosWhatsAppAtivos===false?'WhatsApp desativado':
             !telefone(c)?'Confira o telefone no cadastro':'';
-        btn.disabled=!!motivo;
-        btn.textContent=enviando?'Enviando…':'Enviar andamento';
-        btn.title=motivo||'Enviar agora pelo WhatsApp do escritório • '+raCNJ(r.numero);
+        btn.disabled=!!motivo||!!emEnvio.size;
+        btn.textContent=enviando?'Preparando…':'Enviar andamento';
+        btn.title=motivo||'Abrir mensagem no WhatsApp Web • '+raCNJ(r.numero);
         const nota=card.querySelector('.ra-nota');
-        nota.textContent=!enviando&&!emConsulta&&raEstado==='ok'?motivo:'';
+        nota.textContent=!enviando&&!emConsulta&&raEstado==='ok'?(motivo||'Abre no WhatsApp Web para você enviar'):'';
     }
     function atualizarBotoes(){
         const map=new Map(clientesFechados.map(c=>[c.id,c]));
@@ -1253,28 +1264,99 @@ function telefone(c){
         }
     }
     consultarTodos.onclick=()=>consultarLote(true);
-    async function enviarCard(c){
-        const r=registroAtual(c);
-        if(!r||emConsulta||emEnvio.has(c.id)||raEstado!=='ok'||!currentUser)return;
-        const sessao=raSessao;
-        emEnvio.add(c.id);atualizarBotoes();
+    const revisao=document.getElementById('ra-revisao');
+    const mensagemWeb=document.getElementById('ra-mensagem');
+    const abrirWeb=document.getElementById('ra-abrir');
+    const confirmarWeb=document.getElementById('ra-confirmar');
+    const cancelarWeb=document.getElementById('ra-cancelar');
+    const infoWeb=document.getElementById('ra-info');
+    let rascunho=null;
+    function estadoWeb(){
+        confirmarWeb.disabled=!rascunho?.aberto||!mensagemWeb.value.trim()||cancelarWeb.disabled;
+    }
+    function limparWeb(){
+        rascunho=null;
+        mensagemWeb.value='';
+        abrirWeb.removeAttribute('href');
+        document.getElementById('ra-destino').textContent='';
+        infoWeb.textContent='';
+    }
+    revisao.addEventListener('cancel',e=>{if(cancelarWeb.disabled)e.preventDefault()});
+    revisao.addEventListener('close',limparWeb);
+    cancelarWeb.onclick=()=>revisao.close();
+    mensagemWeb.oninput=estadoWeb;
+    abrirWeb.onclick=e=>{
+        if(!rascunho||cancelarWeb.disabled||rascunho.sessao!==raSessao){e.preventDefault();return}
+        rascunho.aberto=true;
+        infoWeb.textContent='Depois de enviar no WhatsApp Web, volte aqui para registrar.';
+        estadoWeb();
+    };
+    confirmarWeb.onclick=async()=>{
+        const d=rascunho;
+        if(!d?.aberto||confirmarWeb.disabled||d.sessao!==raSessao||!currentUser)return;
+        const mensagem=mensagemWeb.value.trim();
+        if(!mensagem)return;
+        cancelarWeb.disabled=mensagemWeb.disabled=confirmarWeb.disabled=true;
+        confirmarWeb.textContent='Registrando…';
+        infoWeb.textContent='';
         try{
-            const {data}=await acaoCrm({acao:'enviar',clienteId:c.id,nome:c.nome,numeros:c.numeros??null,whatsappConfirmado:c.whatsappConfirmado??null,
-                numero:r.numero,data:r.data,texto:r.texto,estado:r.estado});
-            if(sessao!==raSessao)return;
-            document.getElementById('ra-conectar').hidden=true;
+            const {data}=await acaoCrm({...d.pedido,acao:'confirmarWeb',chave:d.chave,confirmado:true,mensagem});
+            if(d.sessao!==raSessao)return;
+            if(data.status!=='registrado'&&data.status!=='anterior')throw Error('Registro incompleto');
+            revisao.close();
             if(data.patch){
-                await atualizarCachesAposGravacao(c.id,data.patch);
+                await atualizarCachesAposGravacao(d.pedido.clienteId,data.patch);
                 renderCards();
             }else await fetchClientesFechados({forcarServidor:true});
-            showToast(data.status==='anterior'?'Esta movimentação já foi enviada.':'Andamento enviado pelo WhatsApp.');
+            showToast(data.status==='anterior'?'Envio já registrado.':'Envio registrado na fila.');
         }catch(err){
-            const mensagem=erroAcao(err,'Envio sem confirmação. Confira o WhatsApp antes de repetir.');
-            showToast(mensagem);
-            if(mensagem.startsWith('Conecte o WhatsApp')) {
-                const link=document.getElementById('ra-conectar');
-                link.hidden=false;
+            if(d.sessao===raSessao)infoWeb.textContent=erroAcao(err,'Confira o histórico antes de tentar registrar novamente. O CRM não reenvia a mensagem.');
+        }finally{
+            cancelarWeb.disabled=mensagemWeb.disabled=false;
+            confirmarWeb.textContent='Já enviei';
+            estadoWeb();
+        }
+    };
+    async function enviarCard(c){
+        const r=registroAtual(c);
+        if(!r||emConsulta||emEnvio.size||raEstado!=='ok'||!currentUser||!telefone(c)||revisao.open)return;
+        const sessao=raSessao;
+        const pedido={clienteId:c.id,nome:c.nome,numeros:c.numeros??null,whatsappConfirmado:c.whatsappConfirmado??null,
+            numero:r.numero,data:r.data,texto:r.texto,estado:r.estado};
+        // A guia precisa nascer no clique. Aguarda a validação sem expor dados do cliente.
+        let guia;
+        try{
+            guia=window.open('about:blank','_blank');
+            if(guia){
+                guia.opener=null;
+                guia.document.title='Preparando WhatsApp Web';
+                guia.document.body.textContent='Conferindo o número e preparando a mensagem…';
             }
+        }catch{guia?.close();guia=null}
+        emEnvio.add(c.id);atualizarBotoes();
+        try{
+            const {data}=await acaoCrm({...pedido,acao:'prepararWeb'});
+            if(sessao!==raSessao){guia?.close();return}
+            if(!data?.mensagem||!data.chave||data.destino!==telefone(c))throw Error('Destino inválido');
+            const url='https://web.whatsapp.com/send?phone='+data.destino+'&text='+encodeURIComponent(data.mensagem);
+            let aberto=false;
+            if(data.repetido)guia?.close();
+            else if(guia&&!guia.closed){
+                try{guia.location.replace(url);aberto=true}catch{guia.close()}
+            }
+            rascunho={pedido,sessao,chave:data.chave,aberto};
+            document.getElementById('ra-destino').textContent=c.nome+' · +'+data.destino;
+            mensagemWeb.value=data.mensagem;
+            abrirWeb.href=url;
+            abrirWeb.hidden=aberto;
+            infoWeb.textContent=data.repetido?'Esta movimentação já foi registrada. Confira o histórico antes de enviar novamente.':
+                aberto?'Confira a conversa e envie no WhatsApp Web. Ao voltar, confirme o envio abaixo.':
+                'A guia não abriu. Use o link abaixo para acessar a conversa.';
+            estadoWeb();
+            revisao.showModal();
+        }catch(err){
+            guia?.close();
+            if(sessao===raSessao)showToast(erroAcao(err,'Não foi possível preparar a mensagem. Atualize o card e tente novamente.'));
         }finally{
             emEnvio.delete(c.id);atualizarBotoes();
         }
@@ -1438,6 +1520,8 @@ function telefone(c){
     /* ================= LOGIN ================= */
     onAuthStateChanged(auth, user => {
         raSessao++;
+        if(revisao.open)revisao.close();
+        limparWeb();
         raBuscando=false;
         raLista=new Map();
         raEstado='carregando';
@@ -1491,7 +1575,6 @@ function telefone(c){
         <h1>Setor de Andamento</h1>
         <div class="ra-acoes">
             <div id="ra-progresso" role="status" aria-live="polite">Consulta pública de todos os clientes fechados</div>
-            <a hidden id="ra-conectar" style="color:#99f6e4;font-size:13px" href="clientes.html">Conectar WhatsApp em Clientes</a>
             <button class="btn btn-blue" type="button" id="ra-consultar" disabled>Consultar processos</button>
         </div>
     </header>
@@ -1553,6 +1636,17 @@ function telefone(c){
     </div>
 </div>
 
+<dialog id="ra-revisao" aria-labelledby="ra-titulo" aria-describedby="ra-info">
+    <h3 id="ra-titulo">Envio pelo WhatsApp Web</h3>
+    <p id="ra-destino"></p>
+    <p id="ra-info" role="status"></p>
+    <a id="ra-abrir" target="_blank" rel="noopener noreferrer" hidden>Abrir WhatsApp Web ↗</a>
+    <label for="ra-mensagem">Texto para o histórico do CRM</label>
+    <textarea id="ra-mensagem" rows="8" maxlength="4096"></textarea>
+    <small>Se editou a mensagem no WhatsApp, ajuste o texto acima. “Já enviei” apenas registra o envio e atualiza a fila.</small>
+    <div><button id="ra-cancelar" type="button" class="btn ghost" autofocus>Fechar sem registrar</button>
+        <button id="ra-confirmar" type="button" class="btn btn-green" disabled>Já enviei</button></div>
+</dialog>
 <div class="toast" id="toast"></div>
 
 </body>
