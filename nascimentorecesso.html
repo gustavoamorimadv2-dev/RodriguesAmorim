@@ -67,8 +67,8 @@ Escritório Grupo Nascimento &amp; Souza.</p></details>
 <button class="secondary" id="google" type="button">Entrar com Google</button>
 </form>
 <section id="panel" hidden>
-<h2>Clientes fechados</h2>
-<p>Confira o destinatário e confirme o envio no WhatsApp. A indicação de conversa aberta vale apenas nesta página e não confirma o envio.</p>
+<h2>Clientes na fila de andamento</h2>
+<p>Confira o destinatário e confirme o envio no WhatsApp Web. A indicação de conversa aberta vale apenas nesta página e não confirma o envio.</p>
 <div class="row"><input id="search" type="search" placeholder="Buscar nome, telefone ou processo" aria-label="Buscar cliente"><button id="reload" class="secondary">Atualizar lista</button></div>
 </section>
 <div role="status" id="status">Conectando ao Dapp…</div>
@@ -94,6 +94,14 @@ const message=encodeURIComponent(el("message").textContent.trim());
 const opened=new Set();
 let clients=[],version=0;
 
+// Mesmo critério do contador "Clientes na fila" do andamento.html do Dapp.
+function statusFila(cliente){
+    const valor = String(cliente.statusAndamento || '').trim().toLowerCase();
+    return ['revogado','arquivado','inadimplente','em-negociacao','em-acordo'].includes(valor) ? valor : '';
+}
+
+function estaForaDaFila(cliente){ return !!statusFila(cliente); }
+
 function phone(value){
   const raw=String(value??"").split(/[,;/|\n]/)[0].trim();
   if(!/^[+\d ().-]+$/.test(raw)) return "";
@@ -115,21 +123,20 @@ function render(){
     const number=phone(c.numeros);
     if(![c.nome,c.processo,c.numeros,number].join(" ").toLowerCase().includes(term)) continue;
     const card=add(cards,"article","");
-    const badge=add(card,"small",opened.has(number)?"WhatsApp aberto":"Fechado");
+    const badge=add(card,"small",opened.has(number)?"WhatsApp aberto":"Na fila");
     add(card,"h3",c.nome||"Sem nome");
     add(card,"p",[c.processo,number?"+"+number:"Telefone ausente ou inválido"].filter(Boolean).join("\n"));
     if(!number){
       add(card,"button","Envio indisponível").disabled=true;
       continue;
     }
-    const link=add(card,"a","Enviar mensagem ↗");
-    const base=/Android|iPhone|iPad/i.test(navigator.userAgent)?"https://wa.me/":"https://web.whatsapp.com/send?phone=";
-    link.href=base+number+(base.endsWith("/")?"?":"&")+"text="+message;
+    const link=add(card,"a","Enviar pelo WhatsApp Web ↗");
+    link.href="https://web.whatsapp.com/send?phone="+number+"&text="+message;
     link.target="_blank";
     link.rel="noopener noreferrer";
     link.onclick=()=>{opened.add(number);badge.textContent="WhatsApp aberto"};
   }
-  status(clients.length?cards.childElementCount+" de "+clients.length+" clientes fechados":"Nenhum cliente fechado encontrado.");
+  status(clients.length?cards.childElementCount+" de "+clients.length+" clientes na fila":"Nenhum cliente na fila de andamento.");
 }
 async function refresh(){
   const current=++version;
@@ -140,7 +147,7 @@ async function refresh(){
   try{
     const snapshot=await getDocsFromServer(query(collection(db,"clientes"),where("status","==","fechado")));
     if(current!==version)return;
-    clients=snapshot.docs.map(doc=>doc.data()).sort((a,b)=>String(a.nome||"").localeCompare(String(b.nome||""),"pt-BR"));
+    clients=snapshot.docs.map(doc=>doc.data()).filter(c=>!estaForaDaFila(c)).sort((a,b)=>String(a.nome||"").localeCompare(String(b.nome||""),"pt-BR"));
     el("search").disabled=false;
     render();
   }catch(error){
