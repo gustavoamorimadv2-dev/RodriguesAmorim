@@ -33,6 +33,12 @@ article p{white-space:pre-line;flex:1;font-size:15px}
 #search{flex:1;min-width:min(220px,100%);margin:0}
 #status{margin-top:16px}
 [hidden]{display:none!important}
+dialog{width:min(420px,92vw);padding:24px;border:1px solid #465671;border-radius:18px;background:#13223a;color:#f4f7ff}
+dialog::backdrop{background:#030915bd}
+dialog h2{font-size:21px;margin:0}
+dialog p{overflow-wrap:anywhere}
+dialog a{margin-top:12px}
+#wa-cancel{width:100%;background:transparent;color:#c2cfe4;margin-top:8px}
 </style>
 </head>
 <body>
@@ -68,12 +74,19 @@ Escritório Grupo Nascimento &amp; Souza.</p></details>
 </form>
 <section id="panel" hidden>
 <h2>Clientes na fila de andamento</h2>
-<p>Confira o destinatário e confirme o envio no WhatsApp Web. A indicação de conversa aberta vale apenas nesta página e não confirma o envio.</p>
+<p>Confira o destinatário e escolha entre o aplicativo e o WhatsApp Web. Confirme o envio no próprio WhatsApp. A abertura da conversa não confirma o envio.</p>
 <div class="row"><input id="search" type="search" placeholder="Buscar nome, telefone ou processo" aria-label="Buscar cliente"><button id="reload" class="secondary">Atualizar lista</button></div>
 </section>
 <div role="status" id="status">Conectando ao Dapp…</div>
 <div id="cards"></div>
 </main>
+<dialog id="chooser" aria-labelledby="wa-title" aria-describedby="recipient">
+  <h2 id="wa-title">Onde quer abrir o WhatsApp?</h2>
+  <p id="recipient"></p>
+  <a id="wa-app">Abrir aplicativo do WhatsApp</a>
+  <a id="wa-web" class="secondary" target="_blank" rel="noopener noreferrer">Usar WhatsApp Web ↗</a>
+  <button id="wa-cancel" type="button">Cancelar</button>
+</dialog>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
 import {getAuth,setPersistence,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,signInWithPopup,GoogleAuthProvider,signOut} from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
@@ -92,6 +105,8 @@ const el=id=>document.getElementById(id);
 const status=text=>el("status").textContent=text;
 const message=encodeURIComponent(el("message").textContent.trim());
 const opened=new Set();
+const chooser=el("chooser");
+el("wa-cancel").onclick=()=>chooser.close();
 let clients=[],version=0;
 
 // Mesmo critério do contador "Clientes na fila" do andamento.html do Dapp.
@@ -123,18 +138,27 @@ function render(){
     const number=phone(c.numeros);
     if(![c.nome,c.processo,c.numeros,number].join(" ").toLowerCase().includes(term)) continue;
     const card=add(cards,"article","");
-    const badge=add(card,"small",opened.has(number)?"WhatsApp aberto":"Na fila");
+    const badge=add(card,"small",opened.has(number)?"Abertura solicitada":"Na fila");
     add(card,"h3",c.nome||"Sem nome");
     add(card,"p",[c.processo,number?"+"+number:"Telefone ausente ou inválido"].filter(Boolean).join("\n"));
     if(!number){
       add(card,"button","Envio indisponível").disabled=true;
       continue;
     }
-    const link=add(card,"a","Enviar pelo WhatsApp Web ↗");
-    link.href="https://web.whatsapp.com/send?phone="+number+"&text="+message;
-    link.target="_blank";
-    link.rel="noopener noreferrer";
-    link.onclick=()=>{opened.add(number);badge.textContent="WhatsApp aberto"};
+    const button=add(card,"button","Enviar pelo WhatsApp");
+    button.type="button";
+    button.onclick=()=>{
+      const query="?phone="+number+"&text="+message;
+      el("recipient").textContent=(c.nome||"Sem nome")+" · +"+number;
+      el("wa-app").href="whatsapp://send"+query;
+      el("wa-web").href="https://web.whatsapp.com/send"+query;
+      el("wa-app").onclick=el("wa-web").onclick=()=>{
+        opened.add(number);
+        badge.textContent="Abertura solicitada";
+        chooser.close();
+      };
+      chooser.showModal();
+    };
   }
   status(clients.length?cards.childElementCount+" de "+clients.length+" clientes na fila":"Nenhum cliente na fila de andamento.");
 }
@@ -172,6 +196,7 @@ el("reload").onclick=refresh;
 el("search").oninput=render;
 await setPersistence(auth,browserSessionPersistence);
 onAuthStateChanged(auth,user=>{
+  if(chooser.open)chooser.close();
   version++;
   clients=[];
   opened.clear();
