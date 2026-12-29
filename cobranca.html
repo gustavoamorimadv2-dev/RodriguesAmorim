@@ -3,9 +3,47 @@
 <title>Cobranças · Rodrigues & Amorim</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#091426;color:#edf3ff;font:15px system-ui,sans-serif}a{color:#8fceff}header,main{max-width:1240px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #28394e}h1{font-size:30px;margin:8px 0}h2{font-size:18px}small,.muted{color:#9cacc1}.notice,.card{border:1px solid #2a405a;background:#102137;border-radius:16px;padding:22px;margin-bottom:22px}.notice{border-left:4px solid #e1b567}.grid{display:flex;gap:20px;flex-wrap:wrap}.grid .card{flex:1;min-width:200px}.number{font-size:30px;font-weight:650;margin-top:8px}.tools{display:flex;gap:14px;flex-wrap:wrap;margin:24px 0}input,select,button{font:inherit;padding:12px;border-radius:9px;border:1px solid #3d5673;background:#132a43;color:#edf3ff}input{flex:1;min-width:180px}button{cursor:pointer;background:#194777}button:disabled{opacity:.5;cursor:wait}.table{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:16px 12px;border-bottom:1px solid #28394e}th{font-size:12px;text-transform:uppercase;color:#9cacc1}.sent{color:#6fdfb2}.failed,.uncertain{color:#ffc478}#feedback{line-height:1.6}footer{padding:20px 0;color:#9cacc1}dialog{max-width:650px;background:#102137;color:#edf3ff;border:1px solid #456080;border-radius:16px;padding:26px}dialog::backdrop{background:#0009}#detailsText{white-space:pre-wrap;overflow-wrap:anywhere}button.link{background:none;padding:6px 10px} @media(max-width:600px){header,main{padding:18px}h1{font-size:26px}}
+.ra-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.ra-top h2{margin:6px 0}#ra-estado{color:#9de2d2}#ra-form{max-width:480px;line-height:1.5}#ra-campos{border:1px solid #3d5673;border-radius:12px;min-width:0}#ra-campos label{display:block;margin:12px 0}#ra-campos input:not([type=checkbox]){width:100%;display:block;margin-top:6px;min-width:0}#ra-campos input[type=checkbox]{min-width:0;accent-color:#6fdfb2}#ra-erro{color:#ffc478}#ra-linhas button{color:#a2d7ff}#ra-linhas button:hover{text-decoration:underline}
 </style>
 <header><div><small>RODRIGUES & AMORIM</small><h1>Cobranças</h1></div><a href="clientes.html">Voltar aos clientes</a></header>
 <main>
+<section class="card" aria-labelledby="ra-tit">
+  <div class="ra-top">
+    <div><small>TELEFONE E SMS</small><h2 id="ra-tit">Promessas de pagamento</h2></div>
+    <button type="button" id="ra-atualizar" disabled>Atualizar painel</button>
+  </div>
+  <p id="ra-estado" class="muted">Verificando acesso…</p>
+  <div id="ra-conteudo" hidden>
+    <div class="tools">
+      <select id="ra-vista" aria-label="Exibir dados do agente">
+        <option value="promessas">Promessas confirmadas</option>
+        <option value="fila">Clientes em atraso</option>
+        <option value="historico">Ligações e SMS</option>
+      </select>
+      <input type="search" id="ra-buscar" aria-label="Filtrar por cliente" placeholder="Nome do cliente">
+    </div>
+    <div class="table"><table><thead id="ra-cabecalho"></thead><tbody id="ra-linhas"></tbody></table></div>
+  </div>
+  <p class="muted" id="ra-resumo" role="status"></p>
+</section>
+<dialog id="ra-autorizacao" aria-labelledby="ra-titulo">
+  <form id="ra-form">
+    <h2 id="ra-titulo">Registrar autorização</h2>
+    <strong id="ra-pessoa"></strong>
+    <p id="ra-aviso"></p>
+    <fieldset id="ra-campos">
+      <legend>Consentimento para cobrança</legend>
+      <label>Telefone com DDD <input type="tel" id="ra-numero" autocomplete="off" required></label>
+      <label>Data do consentimento <input type="date" id="ra-data" required></label>
+      <label>Referência do comprovante <input type="text" id="ra-prova" minlength="6" maxlength="90" required placeholder="Identificador do termo, sem dados pessoais"></label>
+      <label><input type="checkbox" id="ra-titular" required> Conferi o telefone e a identidade do responsável autorizado.</label>
+      <label><input type="checkbox" id="ra-voz"> Ligação automatizada de cobrança</label>
+      <label><input type="checkbox" id="ra-sms"> Lembrete de pagamento por SMS</label>
+    </fieldset>
+    <p role="alert" id="ra-erro"></p>
+    <div class="tools"><button id="ra-cancelar" type="button" class="link">Cancelar</button><button type="submit" id="ra-salvar">Salvar autorização</button></div>
+  </form>
+</dialog>
 <section class="card" style="margin-bottom:16px"><h2>WhatsApp Business</h2><p>Vincule o celular do escritório por QR Code.</p><button type="button" id="connectWhatsApp" style="background:#086644;color:white" disabled>Conectar WhatsApp</button><p id="waInfo" role="status" class="muted"></p></section>
 <dialog id="whatsappDialog" aria-labelledby="whatsappTitle">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:16px">
@@ -43,6 +81,9 @@ const firebaseConfig={
     measurementId: "G-DV2CHKJTKF"
 };
 const auth=getAuth(initializeApp(firebaseConfig));
+import('./assets/agente-cobranca.js?v=1').then(m=>m.montarAgente(auth,onAuthStateChanged)).catch(()=>{
+  document.getElementById('ra-estado').textContent='Não foi possível carregar o painel do agente.';
+});
 const $=id=>document.getElementById(id), labels={sent:'Enviado',uncertain:'Resultado incerto',failed:'Falha',reserved:'Reservado',cancelled:'Cancelado',invalid_phone:'Telefone inválido',not_registered:'Sem WhatsApp'};
 let records=[],cursor=null,user=null,generation=0;
 const date=value=>value?new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';

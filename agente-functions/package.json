@@ -1,0 +1,19 @@
+{
+  "name": "ra-agente-cobrancas",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "simular": "node scripts/simular.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.4.0",
+    "twilio": "^5.5.0"
+  }
+}

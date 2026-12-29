@@ -1,0 +1,20 @@
+{
+  "functions": [
+    {
+      "source": "agente-functions",
+      "codebase": "agente-ra",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        ".git",
+        ".env*",
+        "*.local",
+        "*.test.js",
+        "test/**",
+        "README.md",
+        "firebase-debug.log",
+        "scripts/**"
+      ]
+    }
+  ]
+}
