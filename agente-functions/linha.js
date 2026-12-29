@@ -4,6 +4,11 @@ import {retorno} from './servico.js';
 // Inspeção somente de leitura. Uma indisponibilidade não habilita o canal por padrão.
 export async function validarLinha(tw, c, cfg) {
   const validar=canais(cfg,c), ok={voz:false,sms:false};
+  if (!validar.voz && !validar.sms) return ok;
+  try {
+    const conta=await tw.api.v2010.accounts(c.conta).fetch();
+    if (conta.sid!==c.conta || conta.status!=='active') return ok;
+  } catch { return ok; }
   if (validar.voz) {
     try {
       const [linhas,permissoes]=await Promise.all([

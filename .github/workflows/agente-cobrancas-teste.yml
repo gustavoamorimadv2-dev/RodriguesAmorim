@@ -35,6 +35,7 @@ jobs:
           const m=await import('./index.js');
           for (const key of ['raRetornoTwilio','raPainelAgente','raCobrancaDiaria']) assert.equal(typeof m[key],'function');
           const sim=twilio('AC'+'0'.repeat(32),'somente-teste');
+          assert.equal(typeof sim.api.v2010.accounts('AC'+'0'.repeat(32)).fetch,'function');
           assert.equal(typeof sim.voice.v1.dialingPermissions.countries.list,'function');
           assert.equal(typeof sim.incomingPhoneNumbers.list,'function');
           assert.equal(typeof twilio.validateRequest,'function');

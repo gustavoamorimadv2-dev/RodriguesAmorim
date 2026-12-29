@@ -48,12 +48,13 @@ export const raCobrancaDiaria=onSchedule({
   region:opcoes.region,schedule:'0 10 * * 1-5',timeZone:'America/Sao_Paulo',
   maxInstances:1,concurrency:1,retryCount:0,timeoutSeconds:540,secrets:[segredo]
 },async()=>{
+  const cfg=(await privado.collection('ra_cobranca_config').doc('escritorio').get()).data();
+  if (cfg?.ativo!==true || (cfg.voz!==true && cfg.sms!==true)) return;
   const c=credenciais();
   const api=twilio(c.conta,c.token,{autoRetry:false,timeout:8000});
-  const cfg=(await privado.collection('ra_cobranca_config').doc('escritorio').get()).data();
-  if (cfg?.ativo!==true) return;
   const ok=await validarLinha(api,c,cfg);
   if ((cfg.voz&&!ok.voz)||(cfg.sms&&!ok.sms)) console.warn('Canal não validado',ok);
+  if (!ok.voz && !ok.sms) return;
   const resultado=await servico.processar({...c,origem:ok.voz?c.origem:'',servicoSms:ok.sms?c.servicoSms:''},api);
   console.info('Agente RA',resultado);
 });

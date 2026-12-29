@@ -237,7 +237,8 @@ test('permissão geográfica, capacidade de voz e retorno de SMS são conferidos
   const br={isoCode:'BR',lowRiskNumbersEnabled:true};
   const msg={accountSid:'teste',sid:c.servicoSms,inboundMethod:'POST',useInboundWebhookOnNumber:false,
     inboundRequestUrl:'https://us-central1-rodrigues-amr.cloudfunctions.net/raRetornoTwilio?tipo=entrada'};
-  const api={incomingPhoneNumbers:{list:async()=>[linha]},voice:{v1:{dialingPermissions:{countries:{list:async()=>[br]}}}},
+  const api={api:{v2010:{accounts:sid=>({fetch:async()=>({sid,status:'active'})})}},
+    incomingPhoneNumbers:{list:async()=>[linha]},voice:{v1:{dialingPermissions:{countries:{list:async()=>[br]}}}},
     messaging:{v1:{services:()=>({fetch:async()=>msg})}}};
   assert.equal((await validarLinha(api,c,cfg)).voz,true);
   assert.equal((await validarLinha(api,c,cfg)).sms,true);
@@ -245,6 +246,21 @@ test('permissão geográfica, capacidade de voz e retorno de SMS são conferidos
   linha.capabilities.voice=true;br.lowRiskNumbersEnabled=false;assert.equal((await validarLinha(api,c,cfg)).voz,false);
   msg.inboundRequestUrl='';assert.equal((await validarLinha(api,c,cfg)).sms,false);
   assert.equal((await validarLinha({},c,cfg)).voz,false);
+});
+test('conta suspensa, encerrada, divergente ou sem resposta bloqueia os canais antes de consultar a linha',async()=>{
+  const cfg={ativo:true,voz:true,sms:true,retornoSmsValidado:true};
+  const c={...cred,conta:'teste'};
+  let consultas=0;
+  for(const caso of [{sid:c.conta,status:'suspended'},{sid:c.conta,status:'closed'},
+      {sid:'outra',status:'active'},null]){
+    const api={api:{v2010:{accounts:sid=>({fetch:async()=>{
+      assert.equal(sid,c.conta);
+      if(!caso) throw Error('Indisponível');
+      return caso;
+    }})}},get incomingPhoneNumbers(){consultas++},get messaging(){consultas++}};
+    assert.deepEqual(await validarLinha(api,c,cfg),{voz:false,sms:false});
+  }
+  assert.equal(consultas,0);
 });
 test('uma mensagem recebida relatando pagamento pausa a voz e não quita a parcela',async()=>{
   const a=await ambiente({sms:true,retornoSmsValidado:true},{sms:true});
