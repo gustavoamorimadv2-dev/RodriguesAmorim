@@ -1,0 +1,41 @@
+name: Validação do agente de cobrança
+on:
+  push:
+    branches: [codex/agente-cobrancas-twilio]
+    paths:
+      - 'agente-functions/**'
+      - 'assets/agente-cobranca.js'
+      - 'cobranca.html'
+      - '.github/workflows/agente-cobrancas-teste.yml'
+permissions:
+  contents: read
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: agente-functions
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm test
+      - run: node --input-type=module --check < ../assets/agente-cobranca.js
+      - run: npm install --ignore-scripts --no-fund --no-audit
+      - name: Carregar funções sem acessar conta ou enviar mensagens
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import twilio from 'twilio';
+          const m=await import('./index.js');
+          for (const key of ['raRetornoTwilio','raPainelAgente','raCobrancaDiaria']) assert.equal(typeof m[key],'function');
+          const sim=twilio('AC'+'0'.repeat(32),'somente-teste');
+          assert.equal(typeof sim.voice.v1.dialingPermissions.countries.list,'function');
+          assert.equal(typeof sim.incomingPhoneNumbers.list,'function');
+          assert.equal(typeof twilio.validateRequest,'function');
+          JS
